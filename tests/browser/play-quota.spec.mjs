@@ -79,8 +79,8 @@ test('active play pauses offline and finishes after the admin closes the allowan
   await action(page,'resume').click();
   await expect(page.locator('#modal')).toBeHidden();
 
-  await page.route('**/api/bootstrap*',route=>route.abort('failed'),{times:1});
-  await page.evaluate(()=>{location.hash='#account';});
+  await page.route('**/api/children/*/game-timings*',route=>route.abort('failed'),{times:1});
+  await page.evaluate(()=>{location.hash='#search';});
   await expect(page.locator('#play-quota-pause')).toContainText('اتصال به مرکز برقرار نشد');
   await action(page,'resume').click();
   await expect(page.locator('#modal')).toBeHidden();
@@ -115,6 +115,7 @@ test('active play pauses offline and finishes after the admin closes the allowan
    await action(page,'continue-review').click();
   }
   await expect(page.locator('.local-note')).toContainText('نتیجه ذخیره شد');
+  await expect(page.locator('.result-card .eyebrow')).toContainText('چراغ راهنمایی');
   await action(page,'repeat-practice').click();
   await expect(page.locator('#app-status')).toContainText('سهمیهٔ بازی تمام شده است.');
   expect((await quota(page)).usedMs).toBeGreaterThan(0);
