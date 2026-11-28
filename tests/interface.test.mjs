@@ -11,7 +11,10 @@ import { playSession } from './helpers/play-session.mjs';
 
 const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
 let iteration=0;
+const closeFixture=()=>globalThis.window.dispatchEvent(new globalThis.window.Event('pagehide'));
+test.after(()=>{if(iteration)closeFixture();});
 async function fixture({blockedStorage=false,withProfile=true,autoReady=true,autoReview=true,autoRound=true,records=[]}={}) {
+  if(iteration)closeFixture();
   const {window,document}=parseHTML(html);let now=0,next=0;const queue=new Map(),values=new Map();
   if(withProfile)values.set(CLIENTS_KEY,JSON.stringify({version:1,activeId:'child-1',profiles:[{id:'child-1',firstName:'سارا',lastName:'احمدی',birthDate:'2016-01-01',grade:'پایهٔ ۳',school:'امید',concerns:''}],records}));
   const remote=mockRemote(values);globalThis.fetch=remote;
@@ -186,7 +189,9 @@ test('interface: pause, restart and visibility change keep the session responsiv
   await ui.click('pause');const before=ui.document.querySelector('#time').textContent;await ui.advance(50000);assert.equal(ui.document.querySelector('#time').textContent,before);
   await ui.click('resume');await ui.advance(300);assert.ok(!ui.document.querySelector('#modal').open);
   Object.defineProperty(ui.document,'hidden',{configurable:true,value:true});ui.document.dispatchEvent(new ui.window.Event('visibilitychange'));
-  assert.ok(ui.document.querySelector('#modal').open);await ui.click('restart');assert.equal(ui.document.querySelector('#position').textContent,'۱ از ۵');
+  assert.ok(ui.document.querySelector('#modal').open);
+  Object.defineProperty(ui.document,'hidden',{configurable:true,value:false});
+  await ui.click('restart');assert.equal(ui.document.querySelector('#position').textContent,'۱ از ۵');
 });
 test('interface: denied localStorage does not interrupt a full game',async()=>{
   const ui=await fixture({blockedStorage:true});await ui.click('open','[data-game="ark"]');await ui.click('practice');await finishAdventure(ui,'ark',true,'easy');

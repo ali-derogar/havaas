@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 
 let seed;
 test.beforeAll(async()=>{seed=JSON.parse(await readFile('.local/e2e-credentials.json','utf8'));});
@@ -109,7 +109,7 @@ test('a failed rapid language switch rolls back to the last rendered language',a
 test('English session CSV uses the selected interface language',async({page})=>{
  await login(page,'admin','en');
  const auth=await(await page.request.get('/api/auth/session')).json(),headers={'X-CSRF-Token':auth.csrfToken};
- const response=await page.request.post(`/api/children/${seed.children[1].id}/sessions`,{headers,data:{gameId:'traffic',kind:'baseline',locale:'en',clientExperienceVersion:4}});
+ const response=await prepareFixtureSession(page.request,`/api/children/${seed.children[1].id}/sessions`,{headers,data:{gameId:'traffic',kind:'baseline',locale:'en',clientExperienceVersion:4}});
  expect(response.ok()).toBe(true);const run=await response.json();
  expect((await page.request.post(`/api/children/${seed.children[1].id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);
  await page.evaluate(id=>{location.hash=`#admin/user/${id}`;},seed.users.otherUser.id);

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createApp } from '../server/app.js';
 import { testDatabase,seedAccounts,testPassword } from './helpers/database.mjs';
-import { playSession } from './helpers/play-session.mjs';
+import { admitFixturePlay,playSession } from './helpers/play-session.mjs';
 import { GAMES, EXPERIENCE_VERSION } from '../src/config.js';
 const source=process.env.TEST_DATABASE_URL||process.env.DATABASE_URL;
 let db,server,base,seed,admin,user,otherUser;
@@ -17,7 +17,7 @@ class Client{
   const text=await response.text();let data;try{data=JSON.parse(text);}catch{data=text;}
   if(data.csrfToken)this.csrf=data.csrfToken;return {status:response.status,data,headers:response.headers};
  }
- async login(user,password=testPassword){await this.call('/auth/session');const r=await this.call('/auth/login',{method:'POST',body:{identifier:user.username,password}});assert.equal(r.status,200);return this;}
+ async login(user,password=testPassword){await this.call('/auth/session');const r=await this.call('/auth/login',{method:'POST',body:{identifier:user.username,password}});assert.equal(r.status,200);this.role=r.data.user.role;return this;}
 }
 const apiTest=(name,fn)=>test(name,{skip:!source},fn);
 before(async()=>{
@@ -26,7 +26,12 @@ before(async()=>{
  admin=await new Client().login(seed.users.admin);user=await new Client().login(seed.users.user);otherUser=await new Client().login(seed.users.otherUser);
 });
 after(async()=>{if(!source)return;await new Promise(r=>{server.close(r);server.closeAllConnections();});await db.close();});
-const start=async(client,gameId,kind='baseline',extra={})=>{const r=await client.call(`/children/${seed.children[0].id}/sessions`,{method:'POST',body:{gameId,kind,clientExperienceVersion:EXPERIENCE_VERSION,...extra}});assert.equal(r.status,201,JSON.stringify(r.data));return r.data;};
+const start=async(client,gameId,kind='baseline',extra={})=>{
+ const r=await client.call(`/children/${seed.children[0].id}/sessions`,{method:'POST',body:{gameId,kind,clientExperienceVersion:EXPERIENCE_VERSION,clientPlayQuotaVersion:1,...extra}});
+ assert.equal(r.status,201,JSON.stringify(r.data));
+ if(client.role==='user')await admitFixturePlay((path,body)=>client.call(path,{method:'POST',body}),r.data.id);
+ return r.data;
+};
 const complete=(client,run,payload=playSession(run))=>client.call(`/children/${seed.children[0].id}/sessions/${run.id}/complete`,{method:'POST',body:{result:payload}});
 apiTest('server: roles protect lists, clinical notes, direct IDs and raw exports',async()=>{
  const own=await user.call('/bootstrap');assert.equal(own.status,200);assert.equal(own.data.profiles.length,1);assert.equal(own.data.profiles[0].concerns,undefined);assert.ok(!JSON.stringify(own.data).includes('clinical-secret'));
@@ -54,7 +59,7 @@ apiTest('server: configured origins with a trailing slash and default port accep
 apiTest('server: malformed game identifiers cannot create sessions or difficulty settings',async()=>{
  const childId=seed.children[0].id,before=await db.pool.query('SELECT (SELECT count(*) FROM game_sessions WHERE child_id=$1) AS sessions,(SELECT count(*) FROM difficulty WHERE child_id=$1) AS settings',[childId]);
  for(const gameId of [{toString:null},{},['traffic'],[],null,123,'constructor']){
-  const result=await user.call(`/children/${childId}/sessions`,{method:'POST',body:{gameId,kind:'baseline'}});assert.equal(result.status,400,JSON.stringify(result.data));
+  const result=await user.call(`/children/${childId}/sessions`,{method:'POST',body:{gameId,kind:'baseline',clientPlayQuotaVersion:1}});assert.equal(result.status,400,JSON.stringify(result.data));
   const policy=await admin.call(`/children/${childId}/difficulty`,{method:'PATCH',body:{gameId,mode:'fixed',level:'easy'}});assert.equal(policy.status,400,JSON.stringify(policy.data));
  }
  const after=await db.pool.query('SELECT (SELECT count(*) FROM game_sessions WHERE child_id=$1) AS sessions,(SELECT count(*) FROM difficulty WHERE child_id=$1) AS settings',[childId]);assert.deepEqual(after.rows,before.rows);
@@ -221,7 +226,7 @@ apiTest('server: version-two migration preserves legacy administrators, seven se
   await fresh.pool.query("INSERT INTO difficulty(child_id,game_id,variant,protocol,mode,level) VALUES($1,'hunt','standard',3,'fixed','hard')",[childId]);
   await fresh.pool.query("INSERT INTO auth_sessions(sid,sess,expire) VALUES('old-session','{}',now()+interval '1 hour')");
   await fresh.pool.query("INSERT INTO invitations(id,token_hash,email,role,purpose,created_by,expires_at) VALUES($1,'obsolete-token','old@legacy.test','parent','invite',$2,now()+interval '1 day')",[randomUUID(),ids.admin]);
-  const before=(await fresh.pool.query('SELECT * FROM game_sessions ORDER BY id')).rows;await migrate(fresh.pool);await migrate(fresh.pool);const migrated=(await fresh.pool.query('SELECT * FROM game_sessions ORDER BY id')).rows;assert.deepEqual(migrated.map(({report_ref,...row})=>row),before);assert.equal(new Set(migrated.map(row=>row.report_ref)).size,7);const refs=migrated.map(row=>row.report_ref);await migrate(fresh.pool);assert.deepEqual((await fresh.pool.query('SELECT report_ref FROM game_sessions ORDER BY id')).rows.map(row=>row.report_ref),refs);
+  const before=(await fresh.pool.query('SELECT * FROM game_sessions ORDER BY id')).rows;await migrate(fresh.pool);await migrate(fresh.pool);const migrated=(await fresh.pool.query('SELECT * FROM game_sessions ORDER BY id')).rows;assert.deepEqual(migrated.map(({report_ref,play_quota_required,...row})=>row),before);assert.ok(migrated.every(row=>row.play_quota_required===false));assert.equal(new Set(migrated.map(row=>row.report_ref)).size,7);const refs=migrated.map(row=>row.report_ref);await migrate(fresh.pool);assert.deepEqual((await fresh.pool.query('SELECT report_ref FROM game_sessions ORDER BY id')).rows.map(row=>row.report_ref),refs);
   const users=(await fresh.pool.query('SELECT * FROM users')).rows;assert.equal(users.find(u=>u.id===ids.admin).password_hash,hash);assert.equal(users.find(u=>u.id===ids.therapist).active,true);assert.equal(users.find(u=>u.id===ids.parent).active,false);assert.equal(users.find(u=>u.id===ids.ambiguous).active,false);assert.ok(users.every(u=>['admin','user'].includes(u.role)&&u.username&&u.legacy_email_login));
   assert.equal((await fresh.pool.query('SELECT owner_user_id FROM children WHERE id=$1',[childId])).rows[0].owner_user_id,ids.therapist);assert.equal((await fresh.pool.query('SELECT count(*)::int n FROM children WHERE owner_user_id IS NULL')).rows[0].n,2);assert.equal((await fresh.pool.query('SELECT count(*)::int n FROM auth_sessions')).rows[0].n,0);assert.equal((await fresh.pool.query('SELECT count(*)::int n FROM invitations WHERE used_at IS NULL')).rows[0].n,0);
   assert.equal((await fresh.pool.query('SELECT level FROM difficulty WHERE child_id=$1',[childId])).rows[0].level,'hard');
@@ -386,16 +391,17 @@ apiTest('server: experience versions are authoritative and old baselines require
  const old=await start(admin,'traffic','baseline',{trafficMode:'signs'});delete old.settings.experienceVersion;
  await db.pool.query('UPDATE game_sessions SET settings=$1 WHERE id=$2',[old.settings,old.id]);
  const saved=await complete(admin,old);assert.equal(saved.status,200,JSON.stringify(saved.data));assert.equal(saved.data.record.result.experienceVersion,1);
- const blocked=await user.call(`/children/${child}/sessions`,{method:'POST',body:{gameId:'traffic',kind:'training',trafficMode:'signs',clientExperienceVersion:EXPERIENCE_VERSION}});assert.equal(blocked.status,409);assert.equal(blocked.data.code,'BASELINE_REQUIRED');
+ const blocked=await user.call(`/children/${child}/sessions`,{method:'POST',body:{gameId:'traffic',kind:'training',trafficMode:'signs',clientExperienceVersion:EXPERIENCE_VERSION,clientPlayQuotaVersion:1}});assert.equal(blocked.status,409);assert.equal(blocked.data.code,'BASELINE_REQUIRED');
  const fresh=await start(user,'traffic','baseline',{trafficMode:'signs'});assert.equal((await complete(user,fresh)).status,200);
  const run=await start(user,'traffic','training',{trafficMode:'signs',experienceVersion:1});assert.equal(run.settings.experienceVersion,EXPERIENCE_VERSION);
  const result=await complete(user,run,{...playSession(run),experienceVersion:1});assert.equal(result.status,200);assert.equal(result.data.record.result.experienceVersion,EXPERIENCE_VERSION);
  const reports=await user.call(`/children/${child}/reports`);assert.equal(reports.data.records.find(record=>record.id===run.id).result.experienceVersion,EXPERIENCE_VERSION);
 });
 
-apiTest('server: an installed legacy client can still save its old reaction timing after a server upgrade',async()=>{
+apiTest('server: a session prepared before the upgrade can still save its old timing',async()=>{
  for(const gameId of ['traffic','search'])for(const kind of ['baseline','training']){
-  const response=await user.call(`/children/${seed.children[0].id}/sessions`,{method:'POST',body:{gameId,kind}});assert.equal(response.status,201);
+  const response=await user.call(`/children/${seed.children[0].id}/sessions`,{method:'POST',body:{gameId,kind,clientPlayQuotaVersion:1}});assert.equal(response.status,201);
+  await db.pool.query('UPDATE game_sessions SET play_quota_required=false WHERE id=$1',[response.data.id]);
   const run=response.data,legacy={...run,settings:{...run.settings,experienceVersion:1,...(gameId==='search'?{pacedRounds:true}:{})}},payload=playSession(legacy);delete payload.experienceVersion;
   const saved=await complete(user,run,payload);assert.equal(saved.status,200,`${gameId}: ${JSON.stringify(saved.data)}`);assert.equal(run.settings.experienceVersion,1);assert.equal(saved.data.record.result.experienceVersion,1);
   if(gameId==='search'){assert.equal(run.settings.pacedRounds,true);assert.equal(saved.data.record.result.roundFlow,kind==='baseline'?'continuous':'ready');}
@@ -410,7 +416,7 @@ apiTest('server: unsupported client timing versions cannot create a session',asy
 });
 
 apiTest('server: concurrent language contexts localize errors and reports while preserving profile data',async()=>{
- const replies=await Promise.all(Array.from({length:12},(_,i)=>user.call(`/children/${seed.children[0].id}/sessions`,{method:'POST',headers:{'X-App-Locale':i%2?'en':'fa'},body:{gameId:'invalid',kind:'baseline',clientExperienceVersion:4}})));
+ const replies=await Promise.all(Array.from({length:12},(_,i)=>user.call(`/children/${seed.children[0].id}/sessions`,{method:'POST',headers:{'X-App-Locale':i%2?'en':'fa'},body:{gameId:'invalid',kind:'baseline',clientExperienceVersion:4,clientPlayQuotaVersion:1}})));
  for(const [i,response]of replies.entries()){assert.equal(response.status,400);assert.equal(/[\u0600-\u06ff]/.test(response.data.error),i%2===0);}
  const english=await user.call(`/children/${seed.children[0].id}/reports?view=panel`,{headers:{'X-App-Locale':'en'}});assert.equal(english.status,200);assert.doesNotMatch(english.data.narrative,/[\u0600-\u06ff]/);assert.equal(english.data.profile.firstName,seed.children[0].firstName);
 });

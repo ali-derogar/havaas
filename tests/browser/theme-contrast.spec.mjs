@@ -1,7 +1,8 @@
+import {waitForPlay} from '../helpers/browser-timing.mjs';
 import {test, expect, request} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 import {contrastIssues} from '../helpers/contrast.mjs';
 
 const games = ['hunt', 'ark', 'space', 'traffic', 'search', 'nback', 'stroop'];
@@ -21,7 +22,7 @@ test.beforeAll(async () => {
     child = (await (await guest.get('/api/bootstrap')).json()).profiles[0];
     const own = await (await guest.get('/api/auth/session')).json(), headers = {'X-CSRF-Token': own.csrfToken};
     for (const gameId of games.filter(id => id !== 'hunt')) {
-      const response = await guest.post(`/api/children/${child.id}/sessions`, {headers, data: {clientExperienceVersion:4,gameId, kind: 'baseline'}});
+      const response = await prepareFixtureSession(guest,`/api/children/${child.id}/sessions`, {headers, data: {clientExperienceVersion:4,gameId, kind: 'baseline'}});
       expect(response.ok()).toBe(true);const run = await response.json();
       expect((await guest.post(`/api/children/${child.id}/sessions/${run.id}/complete`, {headers, data: {result: playSession(run)}})).ok()).toBe(true);
     }
@@ -79,7 +80,7 @@ test('dark navigation, badges, account descriptions and admin tables use paired 
   await page.locator('[data-action=open][data-game=hunt]').first().click();await expect(page.locator('.intro-layout')).toBeVisible();
   await bothWidths(page, 'game before initial assessment');
   const auth = await (await page.request.get('/api/auth/session')).json(), headers = {'X-CSRF-Token': auth.csrfToken};
-  const response = await page.request.post(`/api/children/${child.id}/sessions`, {headers, data: {clientExperienceVersion:4,gameId: 'hunt', kind: 'baseline'}});
+  const response = await prepareFixtureSession(page.request,`/api/children/${child.id}/sessions`, {headers, data: {clientExperienceVersion:4,gameId: 'hunt', kind: 'baseline'}});
   expect(response.ok()).toBe(true);const run = await response.json();
   expect((await page.request.post(`/api/children/${child.id}/sessions/${run.id}/complete`, {headers, data: {result: playSession(run)}})).ok()).toBe(true);
   await click(page, 'home');await expect(page.locator('.client-welcome')).toBeVisible();
@@ -117,7 +118,7 @@ for (const game of games) test(`dark ${game}: teaching, rules, arena and expande
   await readable(page, `${game} learning feedback`);
   if (game === 'nback') await page.screenshot({path: '.local/verification/theme-fixed-memory-mobile.png', fullPage: true});
   await click(page, 'main-game');await expect(page.locator('.game-preparation')).toBeVisible();await bothWidths(page, `${game} preparation`);
-  await click(page, 'begin-game');await page.evaluate(() => window.advanceContrast(3000));
+  await click(page, 'begin-game');await page.evaluate(() => window.advanceContrast(3000));await waitForPlay(page);
   await expect(page.locator('.play-panel')).toHaveAttribute('data-phase', 'playing');await bothWidths(page, `${game} arena`);
   await unchangedWithoutNightStyles(page,`${game}-play`);
   const identity = await page.locator('.play-panel').evaluate(node => {

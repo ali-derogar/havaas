@@ -1,4 +1,5 @@
-import {trialMs} from '../helpers/browser-timing.mjs';
+import {prepareFixtureSession} from '../helpers/play-session.mjs';
+import {trialMs,waitForPlay} from '../helpers/browser-timing.mjs';
 import { test,expect,request } from '@playwright/test';
 import { readFile,writeFile } from 'node:fs/promises';
 let seed,adminApi,adminCsrf;
@@ -24,7 +25,7 @@ async function click(page,action,selector=''){
  await target.click();
  if(refresh){const response=await refresh;await response.finished();await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));}
  if(action==='inspect-user')await expect(page.locator('.user-tabs')).toBeVisible();
- if(['practice','main-game','replay'].includes(action)){await expect(page.locator('.game-preparation')).toBeVisible();await click(page,'begin-game');await advance(page,3000);}
+ if(['practice','main-game','replay'].includes(action)){await expect(page.locator('.game-preparation')).toBeVisible();await click(page,'begin-game');await advance(page,3000);await waitForPlay(page);}
 }
 async function login(page,key='user'){await page.goto('/');await expect(page.locator('#login-form')).toBeVisible();await page.locator('#login-form [name=identifier]').fill(seed.users[key].username);await page.locator('#login-form [name=password]').fill(seed.password);await page.locator('#login-form button[type=submit]').click();await expect(page.locator(key==='admin'?'.admin-main':'.hero')).toBeVisible();}
 async function advance(page,ms){await page.evaluate(ms=>window.advanceGame(ms),ms);}
@@ -71,7 +72,7 @@ test('seven baselines sync on another device, parent report needs no account, an
 test('a failed completion stays pending and can be saved after reauthentication without duplication',async({page})=>{
  await clock(page);await login(page,'user');
  const {playSession}=await import('../helpers/play-session.mjs'),{csrfToken}=await (await page.request.get('/api/auth/session')).json(),headers={'X-CSRF-Token':csrfToken};
- const run=await (await page.request.post(`/api/children/${seed.children[0].id}/sessions`,{headers,data:{clientExperienceVersion:4,gameId:'traffic',kind:'baseline'}})).json();expect((await page.request.post(`/api/children/${seed.children[0].id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);
+ const run=await (await prepareFixtureSession(page.request,`/api/children/${seed.children[0].id}/sessions`,{headers,data:{clientExperienceVersion:4,gameId:'traffic',kind:'baseline'}})).json();expect((await page.request.post(`/api/children/${seed.children[0].id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);
  await click(page,'open','[data-game="traffic"]');await click(page,'main-game');
  await page.route('**/api/children/*/sessions/*/complete',route=>route.abort('failed'));
  for(let i=0;i<150;i++){await advance(page,100);await page.keyboard.press('Space');await advance(page,(await trialMs(page))-100);}
@@ -86,14 +87,14 @@ test('every main game completes and its preparation and arena fit mobile, tablet
  const {csrfToken}=await (await page.request.get('/api/auth/session')).json(),headers={'X-CSRF-Token':csrfToken};
  // Each main mode has its own completed initial assessment, even when run in isolation.
  for(const gameId of ['hunt','ark','space','traffic','search','nback','stroop']){
-  const runResponse=await page.request.post(`/api/children/${seed.children[0].id}/sessions`,{headers,data:{clientExperienceVersion:4,gameId,kind:'baseline'}});expect(runResponse.ok()).toBe(true);
+  const runResponse=await prepareFixtureSession(page.request,`/api/children/${seed.children[0].id}/sessions`,{headers,data:{clientExperienceVersion:4,gameId,kind:'baseline'}});expect(runResponse.ok()).toBe(true);
   const run=await runResponse.json();const saved=await page.request.post(`/api/children/${seed.children[0].id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}});expect(saved.ok()).toBe(true);
  }
  for(const game of ['hunt','ark','space','traffic','search','nback','stroop']){
   await click(page,'home');await click(page,'open',`[data-game="${game}"]`);
   await page.locator('[data-action="main-game"]').first().click();await expect(page.locator('.game-preparation')).toBeVisible();
   for(const width of [360,768,1440]){await page.setViewportSize({width,height:900});await noOverflow(page);await page.screenshot({path:`.local/verification/game-${game}-ready-${width}.png`,fullPage:true});}
-  await page.setViewportSize({width:360,height:780});await expect(page.locator('.site-header')).toBeHidden();await click(page,'begin-game');await advance(page,3000);
+  await page.setViewportSize({width:360,height:780});await expect(page.locator('.site-header')).toBeHidden();await click(page,'begin-game');await advance(page,3000);await waitForPlay(page);
   for(const width of [360,768,1440]){await page.setViewportSize({width,height:900});await noOverflow(page);await page.screenshot({path:`.local/verification/game-${game}-play-${width}.png`,fullPage:true});}
   await page.setViewportSize({width:360,height:780});if(!required[game]&&game!=='search')await expect(page.locator('.response-button')).toBeInViewport();
   if(required[game])await finishAdventure(page,game,false);else if(game==='search')await finishSearch(page,10);else await finishReaction(page,game);
@@ -123,7 +124,7 @@ test.describe('touch gameplay',()=>{
  test('a real touch on the response button records one onset response and leaves the next trial unanswered',async({page})=>{
   const {playSession}=await import('../helpers/play-session.mjs');await clock(page);await login(page,'user');
   const {csrfToken}=await (await page.request.get('/api/auth/session')).json(),headers={'X-CSRF-Token':csrfToken};
-  const run=await (await page.request.post(`/api/children/${seed.children[0].id}/sessions`,{headers,data:{clientExperienceVersion:4,gameId:'traffic',kind:'baseline'}})).json();expect((await page.request.post(`/api/children/${seed.children[0].id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);
+  const run=await (await prepareFixtureSession(page.request,`/api/children/${seed.children[0].id}/sessions`,{headers,data:{clientExperienceVersion:4,gameId:'traffic',kind:'baseline'}})).json();expect((await page.request.post(`/api/children/${seed.children[0].id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);
   await click(page,'open','[data-game="traffic"]');await click(page,'main-game');let submitted;
   page.on('request',request=>{if(request.url().endsWith('/complete'))submitted=request.postDataJSON().result;});
   const button=page.locator('.response-button');await expect(button).toBeInViewport();await advance(page,100);const bounds=await button.boundingBox();await page.touchscreen.tap(bounds.x+bounds.width/2,bounds.y+bounds.height/2);await expect(button).toBeDisabled();
@@ -134,7 +135,7 @@ test.describe('touch gameplay',()=>{
 test('hunt hit areas stay separate and the response remains reachable on short portrait and landscape screens',async({page})=>{
  const {playSession}=await import('../helpers/play-session.mjs');await clock(page);await login(page);
  const {csrfToken}=await (await page.request.get('/api/auth/session')).json(),headers={'X-CSRF-Token':csrfToken};
- const run=await (await page.request.post(`/api/children/${seed.children[0].id}/sessions`,{headers,data:{clientExperienceVersion:4,gameId:'hunt',kind:'baseline'}})).json();expect((await page.request.post(`/api/children/${seed.children[0].id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);
+ const run=await (await prepareFixtureSession(page.request,`/api/children/${seed.children[0].id}/sessions`,{headers,data:{clientExperienceVersion:4,gameId:'hunt',kind:'baseline'}})).json();expect((await page.request.post(`/api/children/${seed.children[0].id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);
  for(const level of ['easy','medium','hard']){
   await setLevel('hunt',level);await click(page,'open','[data-game="hunt"]');await click(page,'main-game');
   for(const viewport of [{width:360,height:600},{width:800,height:360}]){
@@ -231,7 +232,7 @@ test('a pending report link protects account changes and cannot appear in the ne
 });
 
 test('a delayed raw CSV export does not download after switching from admin to a user',async({page})=>{
- const {playSession}=await import('../helpers/play-session.mjs'),headers={'X-CSRF-Token':adminCsrf};const run=await (await adminApi.post(`/api/children/${seed.children[0].id}/sessions`,{headers,data:{clientExperienceVersion:4,gameId:'traffic',kind:'baseline'}})).json();expect((await adminApi.post(`/api/children/${seed.children[0].id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);
+ const {playSession}=await import('../helpers/play-session.mjs'),headers={'X-CSRF-Token':adminCsrf};const run=await (await prepareFixtureSession(adminApi,`/api/children/${seed.children[0].id}/sessions`,{headers,data:{clientExperienceVersion:4,gameId:'traffic',kind:'baseline'}})).json();expect((await adminApi.post(`/api/children/${seed.children[0].id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);
  await login(page,'admin');await click(page,'inspect-user',`[data-user="${seed.users.user.id}"]`);await click(page,'user-tab','[data-tab="sessions"]');await page.locator('[data-report-filter=kind]').selectOption('baseline');await expect(page.locator('[data-action=export-trials]')).toBeVisible();const allowed=page.waitForEvent('download');await click(page,'export-trials');const file=await allowed;expect(file.suggestedFilename()).toBe('havaas-responses.csv');const chunks=[];for await(const chunk of await file.createReadStream())chunks.push(chunk);const csv=Buffer.concat(chunks);expect(csv.subarray(0,3).equals(Buffer.from([0xef,0xbb,0xbf]))).toBe(true);expect(csv.toString('utf8')).toContain('ردیف');
  let release,ready;const gate=new Promise(resolve=>release=resolve),fetched=new Promise(resolve=>ready=resolve),downloads=[];page.on('download',download=>downloads.push(download));await page.route('**/api/children/*/sessions/*/export',async route=>{const response=await route.fetch();ready();await gate;await route.fulfill({response});});
  try{
@@ -270,7 +271,7 @@ test('an expired session removes clinical data even when preparing the next logi
 test('an acknowledged result remains saved when refreshing the account afterwards loses connection',async({page})=>{
  const {playSession}=await import('../helpers/play-session.mjs');await clock(page);await login(page);
  const {csrfToken}=await (await page.request.get('/api/auth/session')).json(),headers={'X-CSRF-Token':csrfToken};
- const baseline=await (await page.request.post(`/api/children/${seed.children[0].id}/sessions`,{headers,data:{clientExperienceVersion:4,gameId:'traffic',kind:'baseline'}})).json();expect((await page.request.post(`/api/children/${seed.children[0].id}/sessions/${baseline.id}/complete`,{headers,data:{result:playSession(baseline)}})).ok()).toBe(true);
+ const baseline=await (await prepareFixtureSession(page.request,`/api/children/${seed.children[0].id}/sessions`,{headers,data:{clientExperienceVersion:4,gameId:'traffic',kind:'baseline'}})).json();expect((await page.request.post(`/api/children/${seed.children[0].id}/sessions/${baseline.id}/complete`,{headers,data:{result:playSession(baseline)}})).ok()).toBe(true);
  await click(page,'open','[data-game=traffic]');await click(page,'main-game');await page.route('**/api/bootstrap*',route=>route.abort('failed'));
  const completed=page.waitForResponse(response=>response.url().endsWith('/complete')&&response.status()===200);
  for(let i=0;i<150;i++){await advance(page,100);await page.keyboard.press('Space');await advance(page,(await trialMs(page))-100);}
@@ -321,7 +322,9 @@ test('registration acknowledged before a connection loss clears the previous acc
  const form=page.locator('#registration-form');for(const [name,value] of Object.entries({username:'signup-after-ack-failure',firstName:'ثبت‌نام',lastName:'قطع ارتباط',school:'امید',password:'Signup-network-failure-2026!'}))await form.locator(`[name=${name}]`).fill(value);await form.locator('[data-birth-part=year]').selectOption('1394');await form.locator('[data-birth-part=month]').selectOption('10');await form.locator('[data-birth-part=day]').selectOption('11');await form.locator('[name=grade]').selectOption({label:'پایهٔ ۳'});
  await page.route('**/api/bootstrap*',route=>route.abort('failed'));const registered=page.waitForResponse(r=>r.url().endsWith('/api/public/registration/complete')&&r.status()===201);await form.locator('button[type=submit]').click();const saved=await (await registered).json();expect(saved.user.username).toBe('signup-after-ack-failure');
  await expect(page.locator('#registration-form')).toHaveCount(0);await expect(page.locator('[data-action=retry-connect]')).toBeVisible();expect(await page.locator('body').textContent()).not.toContain('clinical-secret');
- await page.goto('/#app');expect(await page.locator('body').textContent()).not.toContain('سارا');await page.unroute('**/api/bootstrap*');await click(page,'retry-connect');await expect(page.locator('.hero')).toBeVisible();await expect(page.locator('.profile-strip')).toContainText('ثبت‌نام قطع ارتباط');expect(await page.locator('body').textContent()).not.toContain('clinical-secret');
+ const blockedReload=page.waitForEvent('requestfailed',request=>new URL(request.url()).pathname==='/api/bootstrap');
+ await page.goto('/#app');await blockedReload;await expect(page.locator('[data-action=retry-connect]')).toBeVisible();
+ expect(await page.locator('body').textContent()).not.toContain('سارا');await page.unroute('**/api/bootstrap*');await click(page,'retry-connect');await expect(page.locator('.hero')).toBeVisible();await expect(page.locator('.profile-strip')).toContainText('ثبت‌نام قطع ارتباط');expect(await page.locator('body').textContent()).not.toContain('clinical-secret');
  const own=await (await page.request.get('/api/bootstrap')).json();expect(own.profiles).toHaveLength(1);expect(own.user.id).toBe(saved.user.id);
 });
 
@@ -440,7 +443,7 @@ test('a delayed JSON export does not download after reviewing a different client
 
 async function openExportableReport(page){
  const {playSession}=await import('../helpers/play-session.mjs'),headers={'X-CSRF-Token':adminCsrf};
- const run=await (await adminApi.post(`/api/children/${seed.children[0].id}/sessions`,{headers,data:{clientExperienceVersion:4,gameId:'traffic',kind:'baseline'}})).json();
+ const run=await (await prepareFixtureSession(adminApi,`/api/children/${seed.children[0].id}/sessions`,{headers,data:{clientExperienceVersion:4,gameId:'traffic',kind:'baseline'}})).json();
  expect((await adminApi.post(`/api/children/${seed.children[0].id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);
  await login(page,'admin');await click(page,'inspect-user',`[data-user="${seed.users.user.id}"]`);await click(page,'user-tab','[data-tab="sessions"]');await page.locator('[data-report-filter=kind]').selectOption('baseline');
 }

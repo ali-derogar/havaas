@@ -1,7 +1,7 @@
 import {test,expect,request} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {trialMs} from '../helpers/browser-timing.mjs';
+import {trialMs,waitForPlay} from '../helpers/browser-timing.mjs';
 
 let seed;
 test.beforeAll(async()=>{seed=JSON.parse(await readFile('.local/e2e-credentials.json','utf8'));});
@@ -27,7 +27,7 @@ async function player(page,locale='en'){
  });
  await page.goto(`/?lang=${locale}`);await expect(page.locator('.hero')).toBeVisible();
 }
-async function begin(page){await expect(page.locator('.game-preparation')).toBeVisible();await action(page,'begin-game').click();await advance(page,3000);}
+async function begin(page){await expect(page.locator('.game-preparation')).toBeVisible();await action(page,'begin-game').click();await advance(page,3000);await waitForPlay(page);}
 async function practice(page,gameId){await page.locator(`[data-action=open][data-game=${gameId}]`).click();await action(page,'practice').click();await begin(page);}
 async function finishPractice(page){
  const interval=await trialMs(page);

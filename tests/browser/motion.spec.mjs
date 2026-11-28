@@ -1,7 +1,7 @@
-import {trialMs} from '../helpers/browser-timing.mjs';
+import {trialMs,waitForPlay} from '../helpers/browser-timing.mjs';
 import {test,expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 
 let seed;
 test.beforeAll(async()=>{seed=JSON.parse(await readFile('.local/e2e-credentials.json','utf8'));});
@@ -9,11 +9,11 @@ async function clock(page){await page.addInitScript(()=>{let now=0,id=0;const ca
 async function advance(page,ms){await page.evaluate(ms=>window.advanceGame(ms),ms);}
 async function click(page,action,selector=''){await page.locator(`[data-action="${action}"]${selector}:visible`).first().click();}
 async function login(page){await page.goto('/');await page.locator('#login-form [name=identifier]').fill(seed.users.otherUser.username);await page.locator('#login-form [name=password]').fill(seed.password);await page.locator('#login-form button[type=submit]').click();await expect(page.locator('.hero')).toBeVisible();}
-async function baseline(page,gameId){const {csrfToken}=await(await page.request.get('/api/auth/session')).json();const run=await(await page.request.post(`/api/children/${seed.children[1].id}/sessions`,{headers:{'X-CSRF-Token':csrfToken},data:{clientExperienceVersion:4,gameId,kind:'baseline'}})).json();expect((await page.request.post(`/api/children/${seed.children[1].id}/sessions/${run.id}/complete`,{headers:{'X-CSRF-Token':csrfToken},data:{result:playSession(run)}})).ok()).toBe(true);}
-async function begin(page,game,practice=true){await click(page,'open',`[data-game="${game}"]`);await click(page,practice?'practice':'main-game');await expect(page.locator('.game-preparation')).toBeVisible();await click(page,'begin-game');await advance(page,3000);}
+async function baseline(page,gameId){const {csrfToken}=await(await page.request.get('/api/auth/session')).json();const run=await(await prepareFixtureSession(page.request,`/api/children/${seed.children[1].id}/sessions`,{headers:{'X-CSRF-Token':csrfToken},data:{clientExperienceVersion:4,gameId,kind:'baseline'}})).json();expect((await page.request.post(`/api/children/${seed.children[1].id}/sessions/${run.id}/complete`,{headers:{'X-CSRF-Token':csrfToken},data:{result:playSession(run)}})).ok()).toBe(true);}
+async function begin(page,game,practice=true){await click(page,'open',`[data-game="${game}"]`);await click(page,practice?'practice':'main-game');await expect(page.locator('.game-preparation')).toBeVisible();await click(page,'begin-game');await advance(page,3000);await waitForPlay(page);}
 
 test('motion: fish tails and animal flight articulate while pause holds the exact pose',async({page})=>{
- await clock(page);await login(page);await click(page,'open','[data-game="hunt"]');await click(page,'theme','[data-theme="fish"]');await click(page,'practice');await click(page,'begin-game');await advance(page,3000);
+ await clock(page);await login(page);await click(page,'open','[data-game="hunt"]');await click(page,'theme','[data-theme="fish"]');await click(page,'practice');await click(page,'begin-game');await advance(page,3000);await waitForPlay(page);
  await expect(page.locator('.animal-tail')).toHaveCount(5); // Four swimmers and the fixed target sample.
  const swimmer=page.locator('.hunt-choice').first(),initial=await swimmer.getAttribute('style'),tail=swimmer.locator('.animal-tail'),tailBefore=await tail.evaluate(node=>getComputedStyle(node).transform);
  await advance(page,120);expect(await swimmer.getAttribute('style')).not.toBe(initial);expect(await tail.evaluate(node=>getComputedStyle(node).transform)).not.toBe(tailBefore);
@@ -25,7 +25,7 @@ test('motion: fish tails and animal flight articulate while pause holds the exac
  await expect(page.locator('.response-button')).toBeEnabled();
  await page.emulateMedia({reducedMotion:'no-preference'});await click(page,'pause');await click(page,'home');
  for(const theme of ['bird','butterfly']){
-  await click(page,'open','[data-game="hunt"]');await click(page,'theme',`[data-theme="${theme}"]`);await click(page,'practice');await click(page,'begin-game');await advance(page,3000);
+  await click(page,'open','[data-game="hunt"]');await click(page,'theme',`[data-theme="${theme}"]`);await click(page,'practice');await click(page,'begin-game');await advance(page,3000);await waitForPlay(page);
   const wing=page.locator('.hunt-choice .animal-wing').first(),before=await wing.evaluate(node=>getComputedStyle(node).transform);
   await advance(page,150);expect(await wing.evaluate(node=>getComputedStyle(node).transform)).not.toBe(before);
   if(theme==='butterfly'){await expect(page.locator('.hunt-choice .wing-left')).toHaveCount(4);await expect(page.locator('.hunt-choice .wing-right')).toHaveCount(4);}

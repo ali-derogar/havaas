@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 
 let seed;
 test.beforeAll(async()=>{seed=JSON.parse(await readFile('.local/e2e-credentials.json','utf8'));});
@@ -59,7 +59,7 @@ test('platform design: client library, assessment, report and account preserve t
  const errors=[];page.on('pageerror',error=>errors.push(error.message));await login(page);
  const {csrfToken}=await(await page.request.get('/api/auth/session')).json(),headers={'X-CSRF-Token':csrfToken};
  for(const kind of ['baseline','training']){
-  const response=await page.request.post(`/api/children/${seed.children[1].id}/sessions`,{headers,data:{gameId:'ark',kind}});expect(response.ok()).toBe(true);
+  const response=await prepareFixtureSession(page.request,`/api/children/${seed.children[1].id}/sessions`,{headers,data:{gameId:'ark',kind}});expect(response.ok()).toBe(true);
   const run=await response.json();expect((await page.request.post(`/api/children/${seed.children[1].id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);
  }
  await page.reload();await expect(page.locator('.client-welcome')).toBeVisible();await shots(page,'home');

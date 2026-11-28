@@ -13,6 +13,7 @@ export function mockRemote(values){
     const path=new URL(url,'http://localhost').pathname,query=new URL(url,'http://localhost').searchParams,method=options.method||'GET',body=options.body?JSON.parse(options.body):{};let result;
     const data=read();
     if(path==='/api/auth/session')result={user,csrfToken:'test-csrf'};
+    else if(path==='/api/play-quota'||path.startsWith('/api/play-quota/runs/'))result={quota:{limitMinutes:20,usedMs:0,remainingMs:1200000,windowEndsAt:null,revision:1},leaseMs:12000};
     else if(path==='/api/bootstrap'){const id=data.profiles.some(p=>p.id===query.get('childId'))?query.get('childId'):data.activeId||data.profiles[0]?.id||null;result={...data,user,activeId:id,records:data.records.filter(r=>r.profileId===id),difficulties:data.difficulties||[]};}
     else if(path==='/api/users')result={users:[user]};
     else if(path==='/api/children'&&method==='POST'){const p={...body,id:`child-${data.profiles.length+1}`};data.profiles.push(p);data.activeId=p.id;write(data);result={profile:p};}

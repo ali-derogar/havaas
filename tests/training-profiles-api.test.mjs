@@ -2,7 +2,7 @@ import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {createApp} from '../server/app.js';
 import {testDatabase,seedAccounts} from './helpers/database.mjs';
-import {playSession} from './helpers/play-session.mjs';
+import {admitFixturePlay,playSession} from './helpers/play-session.mjs';
 import {createProfileSettings,profileEntry,validateProfileSettings} from '../src/training-profiles.js';
 import {migrate} from '../server/db.js';
 const source=process.env.TEST_DATABASE_URL||process.env.DATABASE_URL;
@@ -20,7 +20,7 @@ after(async()=>{if(!db)return;await new Promise(resolve=>{server.close(resolve);
 const apiTest=(name,fn)=>test(name,{skip:!source},fn),catalog='/admin/training-profiles';
 const settingsFor=child=>`/children/${child}/difficulty`;
 async function assign(gameId,profileId,extra={},child=seed.children[0].id){const current=(await admin.call(settingsFor(child))).data.settings.find(setting=>setting.gameId===gameId&&setting.variant===(extra.trafficMode==='signs'?'signs':'standard'));return admin.call(settingsFor(child),'PATCH',{gameId,trainingProfileId:profileId,expectedRevision:current?.revision||0,...extra});}
-async function start(gameId,kind='training',version=3){const response=await user.call(`/children/${seed.children[0].id}/sessions`,'POST',{gameId,kind,clientExperienceVersion:version});assert.equal(response.status,201,JSON.stringify(response.data));return response.data;}
+async function start(gameId,kind='training',version=3){const response=await user.call(`/children/${seed.children[0].id}/sessions`,'POST',{gameId,kind,clientExperienceVersion:version,clientPlayQuotaVersion:1});assert.equal(response.status,201,JSON.stringify(response.data));await admitFixturePlay((path,body)=>user.call(path,'POST',body),response.data.id);return response.data;}
 async function complete(run){const response=await user.call(`/children/${seed.children[0].id}/sessions/${run.id}/complete`,'POST',{result:{...playSession(run),trainingProfile:{name:'forged',revision:999}}});assert.equal(response.status,200,JSON.stringify(response.data));return response.data.record;}
 apiTest('profile catalog contains three complete defaults and validates named seven-game profiles',async()=>{
  const list=await admin.call(catalog);assert.equal(list.status,200);assert.equal(list.data.profiles.length,3);
@@ -39,7 +39,7 @@ apiTest('profile assignments are fixed, scoped to a game and mode, and available
  const settings=(await user.call(settingsFor(seed.children[0].id))).data.settings;assert.equal(settings.find(setting=>setting.gameId==='traffic').mode,'fixed');assert.equal(settings.find(setting=>setting.gameId==='traffic').trainingProfile.name,a.name);assert.equal(settings.find(setting=>setting.gameId==='ark').trainingProfile.id,b.id);assert.equal(settings.find(setting=>setting.gameId==='space').trainingProfileId,null);
  const unrelated=(await admin.call(settingsFor(seed.children[1].id))).data.settings;assert.equal(unrelated.length,0);
  assert.equal((await admin.call(settingsFor(seed.children[0].id),'PATCH',{gameId:'traffic',level:'easy',mode:'adaptive'})).status,409);
- for(const version of [1,2])assert.equal((await user.call(`/children/${seed.children[0].id}/sessions`,'POST',{gameId:'traffic',kind:'training',clientExperienceVersion:version})).status,409);
+ for(const version of [1,2])assert.equal((await user.call(`/children/${seed.children[0].id}/sessions`,'POST',{gameId:'traffic',kind:'training',clientExperienceVersion:version,clientPlayQuotaVersion:1})).status,409);
  const run=await start('traffic');assert.equal(run.settings.level,'hard');assert.equal(run.settings.trainingProfile.name,a.name);const record=await complete(run);assert.equal(record.result.trainingProfile.name,a.name);assert.equal((await user.call(settingsFor(seed.children[0].id))).data.settings.find(setting=>setting.gameId==='traffic').level,'hard');
  const signs=await user.call(`/children/${seed.children[0].id}/game-timings?gameId=traffic&variant=signs`);assert.equal(signs.data.trainingProfile,undefined);
 });

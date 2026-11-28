@@ -1,7 +1,8 @@
+import {waitForPlay} from '../helpers/browser-timing.mjs';
 import {test,expect,request} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 
 let seed;
 test.beforeAll(async()=>{seed=JSON.parse(await readFile('.local/e2e-credentials.json','utf8'));});
@@ -23,7 +24,7 @@ async function player(page,locale){
   const modes=[...['hunt','ark','space','traffic','search','nback','stroop'].map(gameId=>({gameId,...(gameId==='hunt'?{theme:'butterfly',targetCount:2}:{})})),{gameId:'traffic',trafficMode:'signs'},{gameId:'nback',material:'numbers'},{gameId:'nback',material:'toys'}];
   for(const mode of modes){
    const options={locale,...mode},gameId=options.gameId;
-   const runResponse=await page.request.post(`/api/children/${childId}/sessions`,{headers:playerHeaders,data:{...options,kind:'baseline',clientExperienceVersion:4}});
+   const runResponse=await prepareFixtureSession(page.request,`/api/children/${childId}/sessions`,{headers:playerHeaders,data:{...options,kind:'baseline',clientExperienceVersion:4}});
    expect(runResponse.ok()).toBe(true);
    const run=await runResponse.json();
    expect((await page.request.post(`/api/children/${childId}/sessions/${run.id}/complete`,{headers:playerHeaders,data:{result:playSession(run)}})).ok()).toBe(true);
@@ -79,7 +80,7 @@ for(const locale of ['fa','en'])test(`PDF request: ${locale} all seven games ret
   await layout(page,`${locale} ${gameId} introduction`);
   await action(page,'main-game').click();await expect(page.locator('.game-preparation')).toBeVisible();
   await layout(page,`${locale} ${gameId} preparation`);
-  await action(page,'begin-game').click();await page.evaluate(()=>window.advanceRequest(3000));
+  await action(page,'begin-game').click();await page.evaluate(()=>window.advanceRequest(3000));await waitForPlay(page);
   await layout(page,`${locale} ${gameId} playing`,{playing:true,gameId});
   if(gameId==='hunt'){
    await expect(page.locator('.hunt-choice .butterfly-orientation').first()).toHaveAttribute('transform','rotate(90 32 32)');
@@ -142,7 +143,7 @@ test('PDF request: touch input selects the moving butterfly once and can pause a
   await page.locator('[data-action=theme][data-theme=butterfly]').tap();
   await page.locator('[data-action=hunt-mode][data-mode=divided]').tap();
   await action(page,'main-game').tap();await expect(page.locator('.game-preparation')).toBeVisible();
-  await action(page,'begin-game').tap();await page.evaluate(()=>window.advanceRequest(3000));
+  await action(page,'begin-game').tap();await page.evaluate(()=>window.advanceRequest(3000));await waitForPlay(page);
   const targets=await page.locator('.instruction-strip .target-mini .symbol').evaluateAll(nodes=>nodes.map(node=>node.outerHTML));
   let choice;
   for(let i=0;i<20;i++){
@@ -171,7 +172,7 @@ for(const locale of ['fa','en'])test(`PDF boundary: ${locale} short landscape ke
   if(gameId==='traffic')await page.locator(`[data-action=traffic-mode][data-mode=${variant}]`).click();
   if(gameId==='nback')await page.locator(`[data-action=material][data-material=${variant}]`).click();
   await action(page,'main-game').click();await expect(page.locator('.game-preparation')).toBeVisible();
-  await action(page,'begin-game').click();await page.evaluate(()=>window.advanceRequest(3000));
+  await action(page,'begin-game').click();await page.evaluate(()=>window.advanceRequest(3000));await waitForPlay(page);
   for(const [width,height]of [[480,320],[568,320],[640,360],[667,375],[736,414],[1024,520]]){
    await page.setViewportSize({width,height});await page.evaluate(()=>{scrollTo(0,0);window.advanceRequest(0);});
    expect.soft(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${locale} ${gameId} overflow at ${width}x${height}`).toBe(true);
@@ -196,7 +197,7 @@ test('PDF request: the final hunt review shows each phase target rather than the
  await player(page,'en');await page.locator('[data-action=open][data-game=hunt]').first().click();
  await page.locator('[data-action=theme][data-theme=butterfly]').click();await page.locator('[data-action=hunt-mode][data-mode=divided]').click();
  await action(page,'main-game').click();await expect(page.locator('.game-preparation')).toBeVisible();
- await action(page,'begin-game').click();await page.evaluate(()=>window.advanceRequest(3000));
+ await action(page,'begin-game').click();await page.evaluate(()=>window.advanceRequest(3000));await waitForPlay(page);
  const goals=[],missed=new Set();let phase=0;
  for(let i=0;i<150;i++){
   if(i===20||i===70){phase++;await page.evaluate(()=>window.advanceRequest(3000));}
@@ -224,7 +225,7 @@ for(const locale of ['fa','en'])test(`PDF boundary: ${locale} changing-color not
    await page.locator('[data-action=theme][data-theme=butterfly]').click();await page.locator('[data-action=hunt-mode][data-mode=divided]').click();
   }
   await action(page,'main-game').click();await expect(page.locator('.game-preparation')).toBeVisible();
-  await action(page,'begin-game').click();await page.evaluate(()=>window.advanceRequest(3000));
+  await action(page,'begin-game').click();await page.evaluate(()=>window.advanceRequest(3000));await waitForPlay(page);
   const interval=Number(await page.locator('.play-panel').getAttribute('data-interval-ms'));
   for(const [phase,length]of blocks.entries()){
    for(let i=0;i<length;i++)await page.evaluate(ms=>window.advanceRequest(ms),interval);

@@ -1,4 +1,4 @@
-import {trialMs} from '../helpers/browser-timing.mjs';
+import {trialMs,waitForPlay} from '../helpers/browser-timing.mjs';
 import {test,expect,request,chromium} from '@playwright/test';
 import {readFile,mkdtemp,rm} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
@@ -65,7 +65,7 @@ test('PWA account offers manual installation and uses the browser install prompt
 
 test('PWA update cannot interrupt another window playing or awaiting a save, then updates both windows after saving',async({page,context})=>{
  await clock(page);await login(page);await ready(page);
- await page.locator('[data-action=open][data-game=traffic]').first().click();await action(page,'practice').click();await expect(page.locator('.game-preparation')).toBeVisible();await action(page,'begin-game').click();await advance(page,3000);
+ await page.locator('[data-action=open][data-game=traffic]').first().click();await action(page,'practice').click();await expect(page.locator('.game-preparation')).toBeVisible();await action(page,'begin-game').click();await advance(page,3000);await waitForPlay(page);
  const idle=await context.newPage();
  try{
   await page.evaluate(()=>caches.open('another-app-cache'));await nextRelease(page);

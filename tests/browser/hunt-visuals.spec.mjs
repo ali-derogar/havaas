@@ -1,7 +1,7 @@
-import {trialMs} from '../helpers/browser-timing.mjs';
+import {trialMs,waitForPlay} from '../helpers/browser-timing.mjs';
 import {test,expect,request} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 
 let seed;
 test.beforeAll(async()=>{seed=JSON.parse(await readFile('.local/e2e-credentials.json','utf8'));});
@@ -10,7 +10,7 @@ const advance=(page,ms)=>page.evaluate(ms=>window.advanceHunt(ms),ms);
 const click=(page,action)=>page.locator(`[data-action="${action}"]:visible`).first().click();
 async function login(page){await page.goto('/');await page.locator('#login-form [name=identifier]').fill(seed.users.otherUser.username);await page.locator('#login-form [name=password]').fill(seed.password);await page.locator('#login-form button[type=submit]').click();await expect(page.locator('.hero')).toBeVisible();}
 async function setup(page,level,options){
- const auth=await(await page.request.get('/api/auth/session')).json(),run=await(await page.request.post(`/api/children/${seed.children[1].id}/sessions`,{headers:{'X-CSRF-Token':auth.csrfToken},data:{clientExperienceVersion:4,gameId:'hunt',kind:'baseline',...options}})).json();
+ const auth=await(await page.request.get('/api/auth/session')).json(),run=await(await prepareFixtureSession(page.request,`/api/children/${seed.children[1].id}/sessions`,{headers:{'X-CSRF-Token':auth.csrfToken},data:{clientExperienceVersion:4,gameId:'hunt',kind:'baseline',...options}})).json();
  expect((await page.request.post(`/api/children/${seed.children[1].id}/sessions/${run.id}/complete`,{headers:{'X-CSRF-Token':auth.csrfToken},data:{result:playSession(run)}})).ok()).toBe(true);
  const api=await request.newContext({baseURL:'http://127.0.0.1:4181'});
  try{let auth=await(await api.get('/api/auth/session')).json();auth=await(await api.post('/api/auth/login',{headers:{'X-CSRF-Token':auth.csrfToken},data:{identifier:seed.users.admin.username,password:seed.password}})).json();expect((await api.patch(`/api/children/${seed.children[1].id}/difficulty`,{headers:{'X-CSRF-Token':auth.csrfToken},data:{gameId:'hunt',level,mode:'fixed',...options}})).ok()).toBe(true);}finally{await api.dispose();}
@@ -21,7 +21,7 @@ async function start(page,practice,{theme='star',targetCount=1}={}){
  for(const selector of [`[data-action=theme][data-theme="${theme}"]`,`[data-action=hunt-mode][data-mode="${targetCount===2?'divided':'standard'}"]`]){const node=page.locator(selector);if(await node.getAttribute('aria-pressed')!=='true'){await node.click();await expect(node).toHaveAttribute('aria-pressed','true');}}
  await click(page,practice?'practice':'main-game');await expect(page.locator('.hunt-preparation')).toBeVisible();
 }
-async function begin(page){await click(page,'begin-game');await advance(page,3000);await expect(page.locator('.hunt-world')).toBeVisible();}
+async function begin(page){await click(page,'begin-game');await advance(page,3000);await waitForPlay(page);await expect(page.locator('.hunt-world')).toBeVisible();}
 const targets=page=>page.locator('.instruction-strip .target-mini .symbol').evaluateAll(nodes=>nodes.map(node=>node.outerHTML));
 const choices=page=>page.locator('.hunt-choice').evaluateAll(nodes=>nodes.map(node=>({index:node.dataset.choice,html:node.querySelector('.symbol').outerHTML,style:node.getAttribute('style')})));
 const pose=page=>page.locator('.hunt-choice').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('style')));

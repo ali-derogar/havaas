@@ -1,5 +1,5 @@
 import {lt,t as uiText} from './i18n.js';
-const guardedIds=new Set(['edit-user-form','profile-form','admin-difficulty-form','training-profile-form','create-user-form','report-link-form','registration-link-form','invitation-form','password-form','registration-form']);
+const guardedIds=new Set(['edit-user-form','profile-form','admin-difficulty-form','training-profile-form','play-quota-form','create-user-form','report-link-form','registration-link-form','invitation-form','password-form','registration-form']);
 const fields=form=>[...form.querySelectorAll('input,textarea,select')];
 const fieldKey=(node,index)=>node.name||node.getAttribute('data-birth-part')||String(index);
 export function createNavigationGuard({document,tracker,identity,prepareDraft=()=>{},onSaveError=()=>{}}){

@@ -12,6 +12,7 @@ import {createNavigationGuard,handleTabKey} from './navigation-guard.js';
 import {createHistoryNavigation} from './history-navigation.js';
 import {auditView,syncAuditDate,auditDateField} from './audit-ui.js';
 import { ApiClient,ApiError } from './api.js';
+import {PlayQuotaRun,exhaustedMessage,quotaDate,quotaHeaders,quotaTime} from './play-quota.js';
 import {setupPwa} from './pwa.js';
 import {syncBirthDate,birthDateField} from './birth-date.js';
 import {copyTextField} from './clipboard.js';
@@ -34,7 +35,7 @@ import { memoryStage,memoryRule,memoryControls } from './nback-ui.js';
 import { searchWorkspaceHeading,searchPreview,searchChoices,searchMemoryNote } from './search-ui.js';
 import { huntPosition,huntOnScreen } from './games/hunt.js';
 import { accountView, loginView, importPreviewView, roleName, reportLinksView, passwordView } from './account-ui.js';
-import {adminShell,adminOverview,adminUsersView,createUserView,registrationView,invitationsView,userDetailsView,clientWelcome} from './dashboard-ui.js';
+import {adminShell,adminOverview,adminUsersView,createUserView,registrationView,invitationsView,userDetailsView,clientWelcome,playQuotaSummary} from './dashboard-ui.js';
 import { seededRandom } from './core/random.js';
 import { ActiveClock } from './core/session.js';
 import { preparationView, countdownView, reviewView, transitionView, stroopStages, trafficRoad, missionChecklist, searchTargetStatus, searchRounds, huntBlocks, learningRecap, roundBreakView, guideControl, trafficProgress, trafficRulePicture, stroopScorecard, missionInventory } from './play-ui.js';
@@ -83,6 +84,7 @@ const describe = describeStimulus;
 let route = 'home', selectedGame = 'hunt', selectedLevel = 'easy', selectedTheme = 'star', selectedHuntMode = 'standard', selectedLayout = 'grid', selectedSearchMode = 'single', selectedTrafficMode = 'circles', selectedMaterial = 'shapes', filter = 'all';
 let engine = null, frame = 0, arenaKey = '', modalKind = '', audioContext;
 let playPhase='ready', preparationClock=null, reactionPointerInput=false, loadedWorld=null,guidanceVisit=null;
+let playQuotaRun=null,quotaStartAttempt=null,quotaResumeAttempt=null;
 const guestScreen=()=>['registration','invitation','connecting','connection-error'].includes(route);
 
 function cardDuration(game) {
@@ -100,6 +102,7 @@ function header() {
 }
 const footer = () => lt`<footer class="site-footer"><span>${logo()} حواس؛ جایی برای بازی و کشف</span><span>با سرعت خودت، به سبک خودت ${icon('spark')}</span></footer>`;
 function page(content, className = '') {
+  if(route!=='play')void closePlayQuota('abandon');
   navigationGuard.stash();
   platformMotion.reset();
   if(!modal.open)modal.replaceChildren();
@@ -236,11 +239,11 @@ function taskOptions(game) {
 function materialOptions(title, choices) {
   return `<fieldset class="theme-selector"><legend>${title}</legend><div class="theme-options">${choices.map(([id,label])=>`<button class="theme-button ${selectedMaterial===id?'selected':''}" data-action="material" data-material="${id}" aria-pressed="${selectedMaterial===id}">${label}</button>`).join('')}</div></fieldset>`;
 }
-function currentVariant() {
-  if (selectedGame === 'hunt') return selectedHuntMode;
-  if (selectedGame === 'traffic') return selectedTrafficMode === 'signs' ? 'signs' : 'standard';
-  if (selectedGame === 'nback') return ['numbers','toys'].includes(selectedMaterial) ? selectedMaterial : 'standard';
-  if (selectedGame === 'search') return searchVariant({material:selectedMaterial,layout:selectedLayout,targetCount:selectedSearchMode==='dual'?2:1});
+function currentVariant(gameId=selectedGame,material=selectedMaterial) {
+  if (gameId === 'hunt') return selectedHuntMode;
+  if (gameId === 'traffic') return selectedTrafficMode === 'signs' ? 'signs' : 'standard';
+  if (gameId === 'nback') return ['numbers','toys'].includes(material) ? material : 'standard';
+  if (gameId === 'search') return searchVariant({material,layout:selectedLayout,targetCount:selectedSearchMode==='dual'?2:1});
   return 'standard';
 }
 function assessmentInfo() {
@@ -269,8 +272,8 @@ async function detail(id, updateHash = true) {
   try{
     if(!await refreshClients(view))return;
     if(!Object.hasOwn(GAME_MAP,id))return home();
-    if(selectedGame!==id)selectedMaterial='shapes';selectedGame=id;
-    const key=timingIdentity({...gameOptions(),variant:currentVariant()});
+    const material=selectedGame===id?selectedMaterial:'shapes';
+    const key=timingIdentity({gameId:id,theme:selectedTheme,level:selectedLevel,variant:currentVariant(id,material)});
     if(clients.activeId){
       const data=await viewRequest(view,`${timingPath(clients.activeId)}?${new URLSearchParams(key)}`);if(!currentView(view))return;
       clients.gameTimings={...data,childId:clients.activeId};
@@ -305,6 +308,7 @@ async function start(practice, forceBaseline = false, repeatOptions = null) {
   if (!activeProfile(clients)) { pendingStart = { practice, forceBaseline }; return profiles(); }
   // Starting takes precedence over an older, still-loading guide for this game.
   beginView();
+  const previousSession={selectedGame,selectedLevel,sessionAssessment,sessionIsBaseline};
   if(!repeatOptions)sessionAssessment = Boolean(guideState && guideState.gameId===selectedGame && guideState.profileId===clients.activeId);
   if (sessionAssessment && !repeatOptions) { practice=true;forceBaseline=true;selectedLevel='easy'; }
   if (!practice && !latestBaseline(clients, selectedGame, currentVariant())) practice = true;
@@ -316,8 +320,14 @@ async function start(practice, forceBaseline = false, repeatOptions = null) {
   const options={...(repeatOptions||gameOptions()),locale:getLocale()};
   if(repeatOptions){selectedGame=options.gameId;selectedLevel=options.level;}
   const attempt={};launchAttempt=attempt;starting=true;notify(uiText('در حال آماده‌سازی بازی…'));document.querySelectorAll('[data-action="practice"],[data-action="repeat-practice"],[data-action="main-game"],[data-action="replay"]').forEach(button=>button.disabled=true);
+  let quota;
   try {
-    const run=(!practice||sessionIsBaseline)?await request(`/children/${clients.activeId}/sessions`,{method:'POST',body:{...options,kind:sessionIsBaseline?'baseline':'training'}}):null;
+    if(currentUser.role==='user'){
+      ({quota}=await request('/play-quota',{headers:quotaHeaders(currentUser.id)}));
+      if(launchAttempt!==attempt)return;
+      if(!quota.remainingMs)throw Object.assign(new ApiError(exhaustedMessage(quota),409,'PLAY_QUOTA_EXHAUSTED'),{details:{quota}});
+    }
+    const run=(!practice||sessionIsBaseline)?await request(`/children/${clients.activeId}/sessions`,{method:'POST',body:{...options,clientPlayQuotaVersion:1,kind:sessionIsBaseline?'baseline':'training'}}):null;
     if(!run&&!repeatOptions){
       const key=timingIdentity({...options,variant:currentVariant()}),data=await request(`${timingPath(clients.activeId)}?${new URLSearchParams(key)}`);
       if(data.effectiveLevel)options.level=selectedLevel=data.effectiveLevel;
@@ -326,9 +336,12 @@ async function start(practice, forceBaseline = false, repeatOptions = null) {
     if(!run&&!repeatOptions)options.seed=globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
     const world=await preloadWorld(run?.settings||options);
     if(launchAttempt!==attempt)return;
+    if(playQuotaRun)await closePlayQuota('abandon');
+    if(launchAttempt!==attempt)return;
     remoteRun=run;loadedWorld=world;
   }catch(error){
     if(launchAttempt!==attempt)return;
+    if(route==='play')({selectedGame,selectedLevel,sessionAssessment,sessionIsBaseline}=previousSession);
     // A failed launch may have superseded a mode change's pending guide fetch.
     // Restore its selected mode from local state, including while offline.
     if(route==='detail'&&error.status!==401&&error.code!=='PASSWORD_CHANGE_REQUIRED')renderDetail(selectedGame,false);
@@ -344,8 +357,53 @@ async function start(practice, forceBaseline = false, repeatOptions = null) {
   repeatingPractice=Boolean(repeatOptions);
   const game = GAME_MAP[selectedGame];
   page(lt`<div class="play-heading"><div><span class="section-kicker">${practice ? sessionIsBaseline ? uiText('۵ تمرین برای آموزش و ارزیابی پایه') : uiText('وقت تمرینه؛ امتیازت ثبت نمی‌شه') : uiText('نوبت ماجراجویی توئه')}</span><h1>${game.title}<span class="level-pill">${LEVELS[selectedLevel].label}</span></h1></div><div class="play-heading-actions">${themeSelector()}${guideControl('current',uiText('راهنما'))}<button class="icon-button sound-button" data-action="sound" aria-label="${progress.sound?uiText('خاموش‌کردن صدا و راهنمای گویا'):uiText('روشن‌کردن صدا و راهنمای گویا')}" aria-pressed="${progress.sound}">${icon(progress.sound?'sound':'mute')}</button><button class="button subtle pause-button" data-action="pause">${icon('pause')} توقف</button></div></div><section class="play-panel ${game.kind}" data-game="${game.id}" data-interval-ms="${engine.intervalMs||1000}" data-visible-ms="${engine.visibleMs||0}" style="--game-color:${game.color};--game-accent:${game.accent}" aria-label="محیط بازی"><div class="play-hud"><div><span id="progress-label"></span><b id="position"></b></div><div class="hud-time">${icon('clock')}<div><span id="time-label"></span><b id="time"></b></div></div><div><span>پاسخ‌های هدف درست</span><b id="hits">۰</b></div></div><div class="progress-track"><span id="progress-fill"></span></div><div class="instruction-strip" id="instruction"></div><div id="arena" class="arena"></div><div class="play-controls" id="play-controls"></div><div class="visual-feedback" id="visual-feedback" aria-hidden="true"><span class="feedback-good">${icon('check')}</span><span class="feedback-wrong">${icon('repeat')}</span><span class="feedback-cleared">${icon('spark')}</span><strong class="feedback-label"></strong></div><div id="feedback" class="feedback" role="status">با آرامش و دقت شروع کن؛ تو می‌تونی!</div></section><p class="play-footnote">${icon('info')} ${practice ? sessionIsBaseline ? uiText('این پنج تمرین برای آموزش و پیشنهاد سطح اولیه ثبت می‌شوند.') : uiText('این بخش فقط برای یادگرفتن قانون بازیه.') : game.kind==='reaction' ? uiText('محرک کوتاه دیده می‌شه؛ تا شروع نوبت بعد فرصت پاسخ داری.') : uiText('عجله نکن؛ انتخاب درست، مهم‌تر از انتخاب سریعه.')}</p>`, 'play-main');
+  if(quota){
+    const run=new PlayQuotaRun({request,accountId:currentUser.id,sessionId:remoteRun?.id,onStatus:data=>{if(playQuotaRun===run)renderPlayQuota(data);},
+      onExpired:error=>{if(playQuotaRun===run&&route==='play'&&playPhase==='playing')pauseForQuota(error);}});
+    playQuotaRun=run;
+    document.querySelector('.play-panel').insertAdjacentHTML('afterend','<p class="play-quota-note" id="play-quota-note"></p>');
+    renderPlayQuota(quota);
+  }
   updatePlay();
   frame = requestAnimationFrame(loop);
+}
+function renderPlayQuota(quota){
+  const remaining=lt`زمان باقی‌ماندهٔ سهمیه ${quotaTime(quota.remainingMs)}`;
+  const renewal=quota.windowEndsAt&&quota.limitMinutes>0?lt`سهمیهٔ بعدی از ${quotaDate(quota.windowEndsAt)}`:'';
+  setText('play-quota-note',[remaining,renewal].filter(Boolean).join(' · '));
+}
+function closePlayQuota(action){
+  const run=playQuotaRun;
+  playQuotaRun=null;
+  return run?.stop(action);
+}
+function syncPlayQuota(){
+  playQuotaRun?.setActive(playPhase==='playing'&&!document.hidden&&!modal.open&&Boolean(engine&&!engine.paused&&!engine.done));
+}
+function playAuthorized(){return currentUser?.role!=='user'||playQuotaRun?.valid()===true;}
+function enterPlay(){
+  playPhase='playing';arenaKey='';setText('feedback',uiText('با آرامش و دقت ادامه بده؛ تو می‌تونی!'));
+  updatePlay({prepareOnly:true});
+  if(modal.open||!playAuthorized())return;
+  engine.clock.resume();if(GAME_MAP[engine.gameId].kind==='reaction')engine.onset=engine.clock.elapsed;updatePlay();
+  announcer.textContent=uiText('بازی شروع شد.');
+}
+async function acquirePlayQuota(run){
+  quotaStartAttempt=run;
+  setText('countdown-number','…');
+  setText('feedback',uiText('در انتظار تأیید سرور برای شروع بازی…'));
+  try{
+    if(!await run.start()||playQuotaRun!==run||route!=='play')return;
+    if(modal.open||document.hidden)syncPlayQuota();
+    else enterPlay();
+  }catch(error){
+    if(playQuotaRun!==run||route!=='play')return;
+    playPhase='ready';arenaKey='';updatePlay();
+    if(error.details?.quota)renderPlayQuota(error.details.quota);
+    showError(error);
+  }finally{
+    if(quotaStartAttempt===run)quotaStartAttempt=null;
+  }
 }
 function loop() { if (route !== 'play' || !engine) return; updatePlay(); if (route === 'play') frame = requestAnimationFrame(loop); }
 function setText(id, value) { const node = document.getElementById(id); if (node && node.textContent !== value) node.textContent = value; }
@@ -372,16 +430,18 @@ function updatePreparation() {
     setText('countdown-number',fa(number));if(node)node.className=number%2?'countdown-odd':'countdown-even';
   }
 }
-function updatePlay() {
+function updatePlay({prepareOnly=false}={}) {
   if (!engine || route !== 'play') return;
   playMotion.sync(document.querySelector('.play-panel'),engine,{paused:modal.open||document.hidden===true,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches});
   if(playPhase!=='playing'){
-    if(playPhase==='countdown'&&preparationClock.elapsed>=3000&&!modal.open){
-      playPhase='playing';arenaKey='';setText('feedback',uiText('با آرامش و دقت ادامه بده؛ تو می‌تونی!'));updatePlay();engine.clock.resume();if(GAME_MAP[engine.gameId].kind==='reaction')engine.onset=engine.clock.elapsed;updatePlay();
-      announcer.textContent=uiText('بازی شروع شد.');return;
+    if(playPhase==='countdown'&&preparationClock.elapsed>=3000&&!modal.open&&!document.hidden){
+      if(playAuthorized())enterPlay();
+      else if(playQuotaRun&&quotaStartAttempt!==playQuotaRun)void acquirePlayQuota(playQuotaRun);
+      return;
     }
     updatePreparation();return;
   }
+  if(!playAuthorized())return;
   engine.tick(); if (engine.done) return finish();
   if(engine.transitionClock)setText('transition-seconds',fa(Math.max(1,Math.ceil((RULE_NOTICE_MS-engine.transitionClock.elapsed)/1000))));
   const game = GAME_MAP[engine.gameId], reaction = game.kind === 'reaction', search = game.kind === 'search';
@@ -441,6 +501,7 @@ function updatePlay() {
   const missionFill=document.querySelector('#mission-time-fill');if(missionFill)missionFill.style.width=`${engine.practice?100:100*engine.remainingMs/engine.limitMs}%`;
   const feedback = document.getElementById('feedback');
   if (engine.feedback && feedback.textContent !== engine.feedback) { feedback.textContent = engine.feedback; feedback.className = `feedback ${engine.feedbackKind}`; }
+  if(!prepareOnly)syncPlayQuota();
 }
 function reactionScene(game) {
   if(game.id==='traffic')return trafficScene(engine,trafficRoad(engine));
@@ -503,6 +564,7 @@ function renderResultActions() {
 }
 
 function finish({renderOnly=false}={}) {
+  if(!renderOnly)void closePlayQuota('finish');
   if(pendingLocale){setLocale(pendingLocale);clients.locale=pendingLocale;pendingLocale=null;}
   const session = engine, result = session.result, game = GAME_MAP[selectedGame]; route = 'result';
   if (modal.open) modal.close();
@@ -536,18 +598,50 @@ function openModal(content, kind) {
   if (modal.open) modal.close(); modalKind=kind; modal.innerHTML = content; modal.showModal();
   queueMicrotask(()=>navigationGuard.sync());
   if(route==='play'&&engine)playMotion.sync(document.querySelector('.play-panel'),engine,{paused:true,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches});
+  if(route==='play')syncPlayQuota();
 }
 function about() {
   if (route==='play' && engine){if(!engine.paused)engine.pause();preparationClock?.pause();}
   openModal(lt`<button class="modal-close icon-button" data-action="close-modal" aria-label="بستن راهنما">${icon('close')}</button><span class="big-spark">✳</span><h2 id="modal-title">بازی کنیم، کشف کنیم!</h2><p>حواس هفت بازی برای تمرین دقت و حافظه داره. تمرین‌ها و نتیجه‌های هر نفر در حساب خودش ذخیره می‌شن.</p><ol class="modal-steps"><li><b>۱</b><span>از صفحهٔ اصلی، یک بازی انتخاب کن.</span></li><li><b>۲</b><span>با پنج تمرین کوتاه، قانون بازی رو یاد بگیر.</span></li><li><b>۳</b><span>بازی اصلی رو انجام بده و نتیجه‌ات رو ببین.</span></li></ol><p class="modal-small">روی گوشی با لمس بازی کن؛ روی کامپیوتر از ماوس و در بازی‌های واکنشی از کلید فاصله استفاده کن. صدا رو هم می‌تونی از بالای صفحه روشن کنی.</p><button class="button primary full-width" data-action="close-modal">فهمیدم ${icon('check')}</button>`, 'about');
 }
-function pause() {
+function pause(message='') {
   if (route!=='play'||!engine) return;
   guidance.stop();
   engine.pause(); preparationClock?.pause(); if(engine.done) return finish();
-  openModal(lt`<span class="pause-emblem">${icon('pause')}</span><h2 id="modal-title">یک نفس تازه کن.</h2><p>بازی و زمان متوقف شده. هر وقت آماده بودی، از همین‌جا ادامه بده.</p>${guideControl(guidanceKey({...engine,...gameOptions(),n:engine.n,phase:engine.current?.phase}))}${languageSelector(pendingLocale||getLocale())}<div class="modal-buttons"><button class="button primary" data-action="resume">ادامهٔ بازی ${icon('play')}</button><button class="button subtle" data-action="restart">از اول شروع کن ${icon('repeat')}</button><button class="text-button" data-action="home">برگشت به بازی‌ها ${icon('home')}</button></div>`, 'pause');
+  openModal(lt`<span class="pause-emblem">${icon('pause')}</span><h2 id="modal-title">یک نفس تازه کن.</h2><p>بازی و زمان متوقف شده. هر وقت آماده بودی، از همین‌جا ادامه بده.</p><p id="play-quota-pause" role="status" ${message?'':'hidden'}>${esc(message)}</p>${guideControl(guidanceKey({...engine,...gameOptions(),n:engine.n,phase:engine.current?.phase}))}${languageSelector(pendingLocale||getLocale())}<div class="modal-buttons"><button class="button primary" data-action="resume">ادامهٔ بازی ${icon('play')}</button><button class="button subtle" data-action="restart">از اول شروع کن ${icon('repeat')}</button><button class="text-button" data-action="home">برگشت به بازی‌ها ${icon('home')}</button></div>`, 'pause');
+}
+function pauseForQuota(error){
+  engine.clock.pause();
+  engine.transitionClock?.pause();
+  const message=error?.message||uiText('برای ادامهٔ بازی، اتصال به سرور را برقرار کنید.');
+  if(!showPlayPauseMessage(message))pause(message);
+}
+function showPlayPauseMessage(message){
+  if(route!=='play'||!modal.open||modalKind!=='pause')return false;
+  const note=modal.querySelector('#play-quota-pause');
+  if(!note)return false;
+  note.textContent=message;
+  note.hidden=false;
+  return true;
+}
+async function resumePlayQuota(run){
+  if(quotaResumeAttempt===run)return;
+  quotaResumeAttempt=run;
+  const button=modal.querySelector('[data-action="resume"]');
+  if(button)button.disabled=true;
+  try{
+    if(await run.resume()&&playQuotaRun===run&&route==='play'&&!document.hidden)closeModal();
+  }catch(error){
+    if(playQuotaRun!==run||route!=='play')return;
+    showError(error);
+  }finally{
+    if(quotaResumeAttempt===run)quotaResumeAttempt=null;
+    if(button)button.disabled=false;
+  }
 }
 function closeModal() {
+  if(route==='play'&&document.hidden)return;
+  if(route==='play'&&playPhase==='playing'&&playQuotaRun&&!playQuotaRun.valid())return resumePlayQuota(playQuotaRun);
   guidance.stop();
   if(modal.open) modal.close();
   if(route==='play'&&engine){if(playPhase==='countdown')preparationClock?.resume();else if(playPhase==='playing'&&engine.paused)engine.resume();updatePlay();}
@@ -793,6 +887,7 @@ async function submitForm(form){
 async function processForm(form){
   const values=Object.fromEntries([...form.querySelectorAll('[name]')].map(el=>[el.name||el.getAttribute('name'),el.value]));
   if(form.id==='training-profile-form')return saveTrainingProfile(form,values);
+  if(form.id==='play-quota-form')return savePlayQuota(form,{limitMinutes:Number(values.limitMinutes)});
   if(form.id==='login-form'){
     if(!api.csrfToken)await request('/auth/session');
     const auth=await request('/auth/login',{method:'POST',body:values});
@@ -928,7 +1023,7 @@ async function handleAction(event) {
   if(action==='user-tab'){activateUserTab(button.dataset.tab);return loadUserTab();}
   if(fromReactionPointer&&['respond','stimulus-response'].includes(action)){event.preventDefault();return;}
   if(starting&&!['sound','about'].includes(action))return;
-  if(route==='play'&&['account','profiles','dashboard','home','assessment','open'].includes(action))engine?.clock.pause();
+  if(route==='play'&&['account','profiles','dashboard','home','assessment','open'].includes(action)){engine?.clock.pause();syncPlayQuota();}
   if(pendingSave&&!['retry-save','reauth','sound','close-modal','about'].includes(action)){notify(uiText('ابتدا ثبت نتیجهٔ این جلسه را کامل کنید.'));return;}
   if(action==='admin')return adminPanel();
   if(action==='inspect-user')return inspectUser(button.dataset.user);
@@ -936,7 +1031,7 @@ async function handleAction(event) {
   if(action==='report-links')return reportLinks();
   if(action==='revoke-report-link'){const view={version:viewVersion,userId:currentUser.id,role:currentUser.role},childId=clients.activeId;await viewRequest(view,`/children/${childId}/report-links/${button.dataset.link}`,{method:'DELETE'});if(currentView(view))return reportLinks();return;}
   if(action==='account')return account();
-  if(action==='logout'){await request('/auth/logout',{method:'POST'});return prepareLogin();}
+  if(action==='logout'){await closePlayQuota('abandon');await request('/auth/logout',{method:'POST'});return prepareLogin();}
   if(action==='retry-save')return persistPending();
   if(action==='reauth'){await request('/auth/session');return openModal(loginView({reauth:true}),'reauth');}
   if(action==='invite-login')return showLogin(null);
@@ -953,6 +1048,8 @@ async function handleAction(event) {
   }
   if(action==='reset-link'){const version=viewVersion,data=await request('/invitations',{method:'POST',body:{userId:button.dataset.user,purpose:button.dataset.purpose||'reset'}});if(version===viewVersion)return showInvitation(data);return;}
   if(action==='toggle-user'){const view={version:viewVersion,userId:currentUser.id,role:currentUser.role};await viewRequest(view,`/users/${button.dataset.user}`,{method:'PATCH',body:{active:button.dataset.active==='true',expectedRevision:Number(button.dataset.revision||inspectedRevision)}});if(!currentView(view))return;if(button.dataset.user===currentUser.id&&button.dataset.active==='false')return prepareLogin(uiText('حساب شما غیرفعال شد.'));return inspectUser(button.dataset.user);}
+  if(action==='reset-play-quota')return savePlayQuota(button.form,{reset:true});
+  if(action==='reload-play-quota')return reloadPlayQuota(button.closest('section'));
   if(action==='import-browser')return previewLegacy(()=>readClients());
   if(action==='commit-import')return commitLegacy();
   if(action==='adaptive-level'){await request(`/children/${clients.activeId}/difficulty`,{method:'PATCH',body:{...gameOptions(),mode:'adaptive',level:selectedLevel}});await refreshClients();return detail(selectedGame,false);}
@@ -1001,10 +1098,10 @@ async function handleAction(event) {
   if(action==='repeat-practice'&&route==='result'&&engine?.practice)return start(true,false,sessionOptions);
   if(action==='main-game'||action==='replay') return start(false);
   if(action==='pause') return pause();
-  if(action==='restart') return start(engine?.practice ?? false,false,repeatingPractice?sessionOptions:null);
+  if(action==='restart') return start(engine?.practice ?? false,sessionIsBaseline,repeatingPractice?sessionOptions:null);
   if(route!=='play'||!engine||modal.open) return;
   if(action==='begin-game')return beginGame();
-  if(playPhase!=='playing')return;
+  if(playPhase!=='playing'||!playAuthorized())return;
   if(action==='next-round'){engine.continueRound();arenaKey='';updatePlay();return;}
   if(action==='continue-review'){guidance.stop();engine.continueReview();arenaKey='';updatePlay();return;}
   if(action==='respond') answer(engine.respond());
@@ -1018,7 +1115,7 @@ async function handleAction(event) {
 app.addEventListener('click',event=>{void handleAction(event).catch(showError);});
 document.addEventListener('pointerdown',()=>{keyboardPlay=false;},{capture:true});
 app.addEventListener('pointerdown',event=>{
-  if(route!=='play'||playPhase!=='playing'||!engine||modal.open||event.isPrimary===false||event.button!==0)return;
+  if(route!=='play'||playPhase!=='playing'||!engine||modal.open||event.isPrimary===false||event.button!==0||!playAuthorized())return;
   const button=event.target.closest('[data-action="stimulus-response"],[data-action="respond"]');
   if(button&&!button.disabled) {reactionPointerInput=true;event.preventDefault();answer(button.dataset.action==='respond'?engine.respond():engine.respondToStimulus(Number(button.dataset.trial),button.dataset.choice===undefined?null:Number(button.dataset.choice)),{choiceIndex:button.dataset.choice});}
 });
@@ -1041,7 +1138,7 @@ document.addEventListener('keydown', event=>{
     if(playPhase==='playing'&&!engine.review&&!engine.roundBreak&&!engine.gate&&GAME_MAP[selectedGame].kind!=='reaction')return;
     event.preventDefault();if(event.repeat)return;
     if(playPhase==='ready')return beginGame();
-    if(playPhase!=='playing')return;
+    if(playPhase!=='playing'||!playAuthorized())return;
     if(engine.roundBreak){engine.continueRound();arenaKey='';return updatePlay();}
     if(engine.review){guidance.stop();engine.continueReview();arenaKey='';return updatePlay();}
     if(engine.gate){if(engine.transitionClock)return;guidance.stop();engine.acknowledge();arenaKey='';return updatePlay();}
@@ -1049,7 +1146,17 @@ document.addEventListener('keydown', event=>{
     if(GAME_MAP[selectedGame].kind==='reaction')answer(engine.respond());
   }
 });
-document.addEventListener('visibilitychange', ()=>{ if(document.hidden&&route==='play'&&engine&&(!engine.paused||engine.transitionClock||playPhase==='countdown')) { if(modal.open) { engine.pause();preparationClock?.pause(); } else pause(); } });
+document.addEventListener('visibilitychange',()=>{
+  if(route!=='play'||!engine)return;
+  if(document.hidden&&(!engine.paused||engine.transitionClock||playPhase==='countdown')){
+    if(modal.open){engine.pause();preparationClock?.pause();}else pause();
+  }
+  if(document.hidden)syncPlayQuota();
+});
+window.addEventListener('pagehide',event=>{
+  if(event.persisted)playQuotaRun?.setActive(false);
+  else void closePlayQuota('abandon');
+});
 window.addEventListener('orientationchange',()=>{if(route==='play'&&engine&&(!engine.paused||engine.transitionClock||playPhase==='countdown')&&!modal.open)pause();});
 function gameOptions(){
  const options={gameId:selectedGame,locale:getLocale(),experienceVersion:EXPERIENCE_VERSION,clientExperienceVersion:EXPERIENCE_VERSION,view:'panel',level:selectedLevel,theme:selectedTheme,material:selectedMaterial,layout:selectedLayout,trafficMode:selectedTrafficMode,targetCount:selectedGame==='search'?(selectedSearchMode==='dual'?2:1):(selectedHuntMode==='divided'?2:1)};
@@ -1135,6 +1242,13 @@ async function changeLanguage(select){
  }finally{if(localeChangeAttempt===attempt)localeChangeAttempt=null;}
 }
 async function navigate(){
+ // Keep the paused run until the destination renders. Navigation can fail.
+ if(route==='play'&&engine&&!modal.open){
+  engine.clock.pause();
+  engine.transitionClock?.pause();
+  pause();
+  if(pendingSave)return;
+ }
  const id=location.hash.slice(1),shared=id.match(/^report\/([a-f0-9]{64})$/);
  if(id.startsWith('invite/'))return showAccountInvitation(id.slice(7));
  inviteToken=null;inviteInfo=null;
@@ -1166,6 +1280,11 @@ function notify(message){
 }
 function showError(error){
   if(error.code==='STALE_RESPONSE')return;
+  if(error.code==='PLAY_QUOTA_EXHAUSTED'){
+    const message=exhaustedMessage(error.details?.quota);
+    if(!showPlayPauseMessage(message))notify(message);
+    return;
+  }
   if(error.code==='EDIT_CONFLICT'){
     const form=document.querySelector('#edit-user-form')||document.querySelector('form#profile-form');
     let node=form&&!form.closest('[hidden]')?form.querySelector('#profile-error,#account-error'):null;
@@ -1176,6 +1295,7 @@ function showError(error){
   if(error.code==='PASSWORD_CHANGE_REQUIRED'&&currentUser){currentUser.passwordChangeRequired=true;return forcedPassword();}
   if(error.status===401&&!pendingSave&&currentUser){void prepareLogin(error.message).catch(showError);return;}
   if(['connecting','connection-error'].includes(route))return connectionError(error);
+  if(showPlayPauseMessage(error.message||uiText('درخواست انجام نشد. دوباره تلاش کنید.')))return;
   const candidates=[...(modal.open?modal.querySelectorAll('#account-error,#profile-error'):[]),...app.querySelectorAll('#account-error,#profile-error')];
   const node=candidates.find(field=>!field.closest('[hidden]'));
   if(node)node.textContent=error.message||uiText('درخواست انجام نشد. دوباره تلاش کنید.');else notify(error.message||uiText('درخواست انجام نشد. دوباره تلاش کنید.'));
@@ -1284,8 +1404,51 @@ async function inspectUser(id){
  const evaluation=clients.panelSummary?{steps:clients.panelSummary.assessmentSteps}:data.profile?await viewRequest(view,`/children/${data.profile.id}/assessment`):null;if(!currentView(view))return;
  const catalog=await viewRequest(view,'/admin/training-profiles');if(!currentView(view))return;clients.trainingProfiles=catalog.profiles;
  route='admin-user';engine=null;editingProfile=data.profile?.id||null;if(modal.open)modal.close();setHash(`#admin/user/${id}`);document.title=lt`بررسی ${data.user.name} — حواس`;
- page(userDetailsView(data.user,data.profile,evaluation,userTab,''),'content-main admin-main');syncPolicyControls();navigationGuard.sync();
+ page(userDetailsView(data.user,data.profile,evaluation,userTab,'',data.playQuota),'content-main admin-main');syncPolicyControls();navigationGuard.sync();
  return loadUserTab();
+}
+
+function updatePlayQuotaPanel(form,quota,message,conflict=false){
+ const panel=form.closest('section'),note=panel.querySelector('[data-play-quota-message]');
+ panel.querySelector('[data-play-quota-summary]').innerHTML=playQuotaSummary(quota);
+ panel.querySelector('[data-action="reload-play-quota"]').hidden=!conflict;
+ note.textContent=message;
+ note.hidden=!message;
+ if(!conflict)form.dataset.revision=String(quota.revision);
+}
+async function savePlayQuota(form,change){
+ if(form.dataset.quotaSaving)return false;
+ const buttons=[...form.querySelectorAll('button:not(:disabled)')];
+ form.dataset.quotaSaving='true';
+ buttons.forEach(button=>button.disabled=true);
+ try{
+  const data=await request(`/users/${form.dataset.user}/play-quota`,{method:'PATCH',
+   body:{...change,expectedRevision:Number(form.dataset.revision)}});
+  if(!form.isConnected)return false;
+  updatePlayQuotaPanel(form,data.quota,change.reset?uiText('مصرف بازی ریست شد.'):uiText('سقف بازی ذخیره شد.'));
+ }catch(error){
+  if(!form.isConnected)return false;
+  const quota=error.details?.current?.quota;
+  if(!quota)throw error;
+  updatePlayQuotaPanel(form,quota,error.message,true);
+  return false;
+ }finally{
+  delete form.dataset.quotaSaving;
+  buttons.forEach(button=>button.disabled=false);
+ }
+}
+async function reloadPlayQuota(panel){
+ const form=panel.querySelector('#play-quota-form');
+ if(form.dataset.quotaSaving)return;
+ let data;
+ try{data=await request(`/users/${form.dataset.user}`);}
+ catch(error){if(form.isConnected)throw error;return;}
+ if(!data.playQuota||!form.isConnected||form.dataset.quotaSaving||data.playQuota.revision<Number(form.dataset.revision))return;
+ if(!formTracker.isDirty(form)){
+  form.elements.limitMinutes.value=String(data.playQuota.limitMinutes);
+  navigationGuard.acknowledge(form,formTracker.capture(form));
+ }
+ updatePlayQuotaPanel(form,data.playQuota,'');
 }
 
 async function reportLinks(){

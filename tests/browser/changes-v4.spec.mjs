@@ -1,8 +1,9 @@
+import {waitForPlay} from '../helpers/browser-timing.mjs';
 import {FACTORIES} from '../../src/games/index.js';
 import {seededRandom} from '../../src/core/random.js';
 import {test,expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 
 let seed;
 test.beforeAll(async()=>{seed=JSON.parse(await readFile('.local/e2e-credentials.json','utf8'));});
@@ -14,7 +15,7 @@ async function login(page,role='otherUser',locale='en'){
 }
 async function baseline(page,gameId,options={}){
  const auth=await(await page.request.get('/api/auth/session')).json();
- const response=await page.request.post(`/api/children/${seed.children[1].id}/sessions`,{headers:{'X-CSRF-Token':auth.csrfToken},data:{gameId,kind:'baseline',locale:'en',clientExperienceVersion:4,...options}});expect(response.ok()).toBe(true);
+ const response=await prepareFixtureSession(page.request,`/api/children/${seed.children[1].id}/sessions`,{headers:{'X-CSRF-Token':auth.csrfToken},data:{gameId,kind:'baseline',locale:'en',clientExperienceVersion:4,...options}});expect(response.ok()).toBe(true);
  const run=await response.json();expect((await page.request.post(`/api/children/${seed.children[1].id}/sessions/${run.id}/complete`,{headers:{'X-CSRF-Token':auth.csrfToken},data:{result:playSession(run)}})).ok()).toBe(true);
  await page.reload();await expect(page.locator('.hero')).toBeVisible();
 }
@@ -29,7 +30,7 @@ test('language selection preserves typed credentials, persists and renders Engli
 test('butterfly hunt changes its target at both section boundaries and saves all 150 trials',async({page})=>{
  const errors=[];page.on('pageerror',error=>errors.push(error.message));await clock(page);await login(page);await baseline(page,'hunt',{theme:'butterfly'});
  await page.locator('[data-action=open][data-game=hunt]').first().click();await page.locator('[data-action=theme][data-theme=butterfly]').click();await expect(page.locator('[data-action=theme][data-theme=butterfly]')).toHaveAttribute('aria-pressed','true');
- await click(page,'main-game');await expect(page.locator('.hunt-preparation')).toBeVisible();await expect(page.locator('.butterfly-orientation').first()).toHaveAttribute('transform','rotate(90 32 32)');await click(page,'begin-game');await advance(page,3000);
+ await click(page,'main-game');await expect(page.locator('.hunt-preparation')).toBeVisible();await expect(page.locator('.butterfly-orientation').first()).toHaveAttribute('transform','rotate(90 32 32)');await click(page,'begin-game');await advance(page,3000);await waitForPlay(page);
  const colors=[];let notices=0;const saved=page.waitForResponse(response=>response.url().endsWith('/complete')&&response.request().method()==='POST');
  for(let i=0;i<150;i++){
   if(i===20||i===70){await expect(page.locator('.automatic-rule-notice')).toBeVisible();notices++;const frozen=await page.locator('#time').textContent();await advance(page,2999);await expect(page.locator('#time')).toHaveText(frozen);await advance(page,1);}
@@ -43,7 +44,7 @@ test('butterfly hunt changes its target at both section boundaries and saves all
  await page.screenshot({path:'.local/verification/v4_hunt_result.png',fullPage:true});expect(errors).toEqual([]);
 });
 test('traffic completes the longer route with three scored stops and a fresh green response',async({page})=>{
- await clock(page);await login(page);await baseline(page,'traffic');await page.locator('[data-action=open][data-game=traffic]').first().click();await click(page,'main-game');await click(page,'begin-game');await advance(page,3000);
+ await clock(page);await login(page);await baseline(page,'traffic');await page.locator('[data-action=open][data-game=traffic]').first().click();await click(page,'main-game');await click(page,'begin-game');await advance(page,3000);await waitForPlay(page);
  await expect(page.locator('.road-bump')).toHaveCount(3);await expect(page.locator('.traffic-road')).toHaveAttribute('data-travel','562.5');
  const saved=page.waitForResponse(response=>response.url().endsWith('/complete')&&response.request().method()==='POST');
  let before=0;
@@ -64,7 +65,7 @@ test('English public reports and PDF preserve participant names and exclude clin
 
 test('English Stroop follows each phase color and defers a language change until the saved result',async({page})=>{
  await clock(page);await login(page);await baseline(page,'stroop');await page.locator('[data-action=open][data-game=stroop]').first().click();
- const launching=page.waitForResponse(response=>/\/sessions$/.test(response.url())&&response.request().method()==='POST');await click(page,'main-game');const run=await(await launching).json(),engine=FACTORIES.stroop({...run.settings,random:seededRandom(run.settings.seed)});await click(page,'begin-game');await advance(page,3000);
+ const launching=page.waitForResponse(response=>/\/sessions$/.test(response.url())&&response.request().method()==='POST');await click(page,'main-game');const run=await(await launching).json(),engine=FACTORIES.stroop({...run.settings,random:seededRandom(run.settings.seed)});await click(page,'begin-game');await advance(page,3000);await waitForPlay(page);
  const saved=page.waitForResponse(response=>response.url().endsWith('/complete')&&response.request().method()==='POST');
  for(let i=0;i<150;i++){
   if([40,80,120].includes(i)){await expect(page.locator('.automatic-rule-notice')).toBeVisible();await advance(page,3000);}

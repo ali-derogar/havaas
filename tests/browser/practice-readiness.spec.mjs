@@ -2,8 +2,8 @@ import {test,expect,request} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {GAMES,EXPERIENCE_VERSION} from '../../src/config.js';
-import {playSession} from '../helpers/play-session.mjs';
-import {trialMs} from '../helpers/browser-timing.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
+import {trialMs,waitForPlay} from '../helpers/browser-timing.mjs';
 
 let seed;
 test.beforeAll(async()=>{seed=JSON.parse(await readFile('.local/e2e-credentials.json','utf8'));});
@@ -32,7 +32,7 @@ async function createPlayer(page){
   await page.goto('/');await expect(page.locator('.hero')).toBeVisible();
   return own.profiles[0].id;
 }
-async function begin(page){await expect(page.locator('.game-preparation')).toBeVisible();await action(page,'begin-game').click();await advance(page,3000);}
+async function begin(page){await expect(page.locator('.game-preparation')).toBeVisible();await action(page,'begin-game').click();await advance(page,3000);await waitForPlay(page);}
 async function finishPractice(page,{correct=false,stroop=false}={}){
   const interval=await trialMs(page);
   for(let i=0;i<5;i++){
@@ -73,7 +73,7 @@ for(const correct of [false,true])test(`practice advice: ${correct?'successful':
 test('the seventh assessment shows its summary after retrying a failed save while bootstrap is offline',async({page})=>{
   const childId=await createPlayer(page),auth=await(await page.request.get('/api/auth/session')).json(),headers={'X-CSRF-Token':auth.csrfToken};
   for(const {id:gameId} of GAMES.slice(0,6)){
-    const runResponse=await page.request.post(`/api/children/${childId}/sessions`,{headers,data:{gameId,kind:'baseline',clientExperienceVersion:EXPERIENCE_VERSION}});expect(runResponse.ok()).toBe(true);
+    const runResponse=await prepareFixtureSession(page.request,`/api/children/${childId}/sessions`,{headers,data:{gameId,kind:'baseline',clientExperienceVersion:EXPERIENCE_VERSION}});expect(runResponse.ok()).toBe(true);
     const run=await runResponse.json();expect((await page.request.post(`/api/children/${childId}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);
   }
   await action(page,'assessment').click();await expect(page.locator('.assessment-state.done')).toHaveCount(6);await action(page,'assessment-next').click();

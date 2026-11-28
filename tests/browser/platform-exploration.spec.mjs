@@ -1,7 +1,8 @@
+import {waitForPlay} from '../helpers/browser-timing.mjs';
 import {test,expect,request} from '@playwright/test';
 import {readFile,mkdir} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 
 let seed,explorer,explorerChild;
 const output='.local/verification/exploration';
@@ -53,10 +54,10 @@ test('a real saved assessment updates the island markers, map and PDF without ch
  await login(page);const {csrfToken}=await(await page.request.get('/api/auth/session')).json();
  const headers={'X-CSRF-Token':csrfToken},child=explorerChild;
  for(const gameId of ['hunt','ark','space']){
-  const response=await page.request.post(`/api/children/${child}/sessions`,{headers,data:{clientExperienceVersion:4,gameId,kind:'baseline'}});expect(response.ok()).toBe(true);
+  const response=await prepareFixtureSession(page.request,`/api/children/${child}/sessions`,{headers,data:{clientExperienceVersion:4,gameId,kind:'baseline'}});expect(response.ok()).toBe(true);
   const run=await response.json();expect((await page.request.post(`/api/children/${child}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);
  }
- const trainingResponse=await page.request.post(`/api/children/${child}/sessions`,{headers,data:{gameId:'ark',kind:'training'}});expect(trainingResponse.ok()).toBe(true);
+ const trainingResponse=await prepareFixtureSession(page.request,`/api/children/${child}/sessions`,{headers,data:{gameId:'ark',kind:'training'}});expect(trainingResponse.ok()).toBe(true);
  const training=await trainingResponse.json();expect((await page.request.post(`/api/children/${child}/sessions/${training.id}/complete`,{headers,data:{result:playSession(training)}})).ok()).toBe(true);
  await page.reload();await expect(page.locator('.scene-waypoints>.visited')).toHaveCount(3);
  await action(page,'assessment').click();await expect(page.locator('.map-done')).toHaveCount(3);await expect(page.locator('.assessment-step.step-complete')).toHaveCount(3);
@@ -72,7 +73,7 @@ test('new styling has zero pixel impact on the introduction, arena and result of
  await login(page);const {csrfToken}=await(await page.request.get('/api/auth/session')).json(),headers={'X-CSRF-Token':csrfToken},child=explorerChild;
  const games=['hunt','ark','space','traffic','search','nback','stroop'];
  for(const gameId of games){
-  const response=await page.request.post(`/api/children/${child}/sessions`,{headers,data:{clientExperienceVersion:4,gameId,kind:'baseline'}});expect(response.ok()).toBe(true);
+  const response=await prepareFixtureSession(page.request,`/api/children/${child}/sessions`,{headers,data:{clientExperienceVersion:4,gameId,kind:'baseline'}});expect(response.ok()).toBe(true);
   const run=await response.json();expect((await page.request.post(`/api/children/${child}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);
  }
  async function unchanged(game,stage){
@@ -90,7 +91,7 @@ test('new styling has zero pixel impact on the introduction, arena and result of
  for(const game of games){
   await action(page,'home').click();await page.locator(`.game-card[data-game="${game}"]`).click();await expect(page.locator('.intro-layout')).toBeVisible();
   await unchanged(game,'introduction');await action(page,'main-game').click();await expect(page.locator('.game-preparation')).toBeVisible();await unchanged(game,'preparation');
-  await action(page,'begin-game').click();await page.evaluate(()=>window.advanceGame(3000));await unchanged(game,'arena');
+  await action(page,'begin-game').click();await page.evaluate(()=>window.advanceGame(3000));await waitForPlay(page);await unchanged(game,'arena');
   if(['ark','space'].includes(game)){
    const required=game==='ark'?['آب آشامیدنی','خوراک','کمک‌های اولیه','جلیقهٔ نجات','چراغ‌قوه','قطب‌نما']:['اکسیژن','لباس فضایی','سوخت','کلاه فضایی','خوراک','نقشهٔ فضایی'];
    for(let i=0;i<30&&!await page.locator('.result-card').count();i++){

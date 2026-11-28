@@ -1,7 +1,7 @@
-import {trialMs} from '../helpers/browser-timing.mjs';
+import {trialMs,waitForPlay} from '../helpers/browser-timing.mjs';
 import {test,expect,request} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 
 let seed;
 test.beforeAll(async()=>{seed=JSON.parse(await readFile('.local/e2e-credentials.json','utf8'));});
@@ -10,9 +10,9 @@ async function advance(page,ms){await page.evaluate(ms=>window.advanceGame(ms),m
 async function click(page,action,selector=''){await page.locator(`[data-action="${action}"]${selector}:visible`).first().click();}
 async function login(page){await page.goto('/');await page.locator('#login-form [name=identifier]').fill(seed.users.otherUser.username);await page.locator('#login-form [name=password]').fill(seed.password);await page.locator('#login-form button[type=submit]').click();await expect(page.locator('.hero')).toBeVisible();}
 async function start(page,game,practice=true){await click(page,'open',`[data-game="${game}"]`);await click(page,practice?'practice':'main-game');await expect(page.locator('.game-preparation')).toBeVisible();}
-async function begin(page){await click(page,'begin-game');await advance(page,3000);}
+async function begin(page){await click(page,'begin-game');await advance(page,3000);await waitForPlay(page);}
 async function leave(page){await click(page,'pause');await click(page,'home');await expect(page.locator('.hero')).toBeVisible();}
-async function baseline(page,gameId){const {csrfToken}=await(await page.request.get('/api/auth/session')).json();const run=await(await page.request.post(`/api/children/${seed.children[1].id}/sessions`,{headers:{'X-CSRF-Token':csrfToken},data:{clientExperienceVersion:4,gameId,kind:'baseline'}})).json();expect((await page.request.post(`/api/children/${seed.children[1].id}/sessions/${run.id}/complete`,{headers:{'X-CSRF-Token':csrfToken},data:{result:playSession(run)}})).ok()).toBe(true);}
+async function baseline(page,gameId){const {csrfToken}=await(await page.request.get('/api/auth/session')).json();const run=await(await prepareFixtureSession(page.request,`/api/children/${seed.children[1].id}/sessions`,{headers:{'X-CSRF-Token':csrfToken},data:{clientExperienceVersion:4,gameId,kind:'baseline'}})).json();expect((await page.request.post(`/api/children/${seed.children[1].id}/sessions/${run.id}/complete`,{headers:{'X-CSRF-Token':csrfToken},data:{result:playSession(run)}})).ok()).toBe(true);}
 async function policy(gameId,level){const api=await request.newContext({baseURL:'http://127.0.0.1:4181'});try{let auth=await(await api.get('/api/auth/session')).json();auth=await(await api.post('/api/auth/login',{headers:{'X-CSRF-Token':auth.csrfToken},data:{identifier:seed.users.admin.username,password:seed.password}})).json();expect((await api.patch(`/api/children/${seed.children[1].id}/difficulty`,{headers:{'X-CSRF-Token':auth.csrfToken},data:{gameId,level,mode:'fixed'}})).ok()).toBe(true);}finally{await api.dispose();}}
 
 test('review: all 53 Persian clips preserve the recordings and decode as audible speech without clipping',async({page})=>{
@@ -61,7 +61,7 @@ test('review: Persian audio really plays, stops before countdown, and traffic re
  await expect(page.locator('.game-preparation .guide-audio-button')).toHaveAttribute('aria-pressed','true');
  await expect.poll(()=>page.evaluate(()=>window.playedGuides[0]?.duration)).toBeGreaterThan(1);
  await page.screenshot({path:'.local/verification/review-spoken-guide.png',fullPage:true});
- await click(page,'begin-game');expect(await page.evaluate(()=>window.playedGuides.every(audio=>audio.paused))).toBe(true);await advance(page,3000);
+ await click(page,'begin-game');expect(await page.evaluate(()=>window.playedGuides.every(audio=>audio.paused))).toBe(true);await advance(page,3000);await waitForPlay(page);
  let previous=0,arrived=false;
  for(let i=0;i<5;i++){
   const green=await page.locator('.stimulus-shell').evaluate(el=>el.innerHTML.includes('#0ba867'));

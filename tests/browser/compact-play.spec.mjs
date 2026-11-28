@@ -1,7 +1,8 @@
+import {waitForPlay} from '../helpers/browser-timing.mjs';
 import {test,expect,request} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 
 let seed;
 test.beforeAll(async()=>{
@@ -19,14 +20,14 @@ async function clock(page){await page.addInitScript(()=>{let now=0,id=0;const pe
 const click=(page,action)=>page.locator(`[data-action="${action}"]:visible`).first().click();
 async function start(page,gameId,extra={}){
  await clock(page);await page.goto('/');await page.locator('#login-form [name=identifier]').fill(seed.users.otherUser.username);await page.locator('#login-form [name=password]').fill(seed.password);await page.locator('#login-form button[type=submit]').click();await expect(page.locator('.hero')).toBeVisible();
- const options={gameId,...(gameId==='hunt'?{theme:'shape',targetCount:2}:{}),...extra},auth=await(await page.request.get('/api/auth/session')).json(),run=await(await page.request.post(`/api/children/${seed.children[1].id}/sessions`,{headers:{'X-CSRF-Token':auth.csrfToken},data:{clientExperienceVersion:4,...options,kind:'baseline'}})).json();
+ const options={gameId,...(gameId==='hunt'?{theme:'shape',targetCount:2}:{}),...extra},auth=await(await page.request.get('/api/auth/session')).json(),run=await(await prepareFixtureSession(page.request,`/api/children/${seed.children[1].id}/sessions`,{headers:{'X-CSRF-Token':auth.csrfToken},data:{clientExperienceVersion:4,...options,kind:'baseline'}})).json();
  expect((await page.request.post(`/api/children/${seed.children[1].id}/sessions/${run.id}/complete`,{headers:{'X-CSRF-Token':auth.csrfToken},data:{result:playSession(run)}})).ok()).toBe(true);
  const api=await request.newContext({baseURL:'http://127.0.0.1:4181'});
  try{let auth=await(await api.get('/api/auth/session')).json();auth=await(await api.post('/api/auth/login',{headers:{'X-CSRF-Token':auth.csrfToken},data:{identifier:seed.users.admin.username,password:seed.password}})).json();expect((await api.patch(`/api/children/${seed.children[1].id}/difficulty`,{headers:{'X-CSRF-Token':auth.csrfToken},data:{...options,level:'hard',mode:'fixed'}})).ok()).toBe(true);}finally{await api.dispose();}
  await page.reload();await expect(page.locator('.hero')).toBeVisible();await page.locator(`[data-action=open][data-game="${gameId}"]`).first().click();
  if(gameId==='hunt'){await page.locator(`[data-action=theme][data-theme="${options.theme}"]`).click();await page.locator('[data-action=hunt-mode][data-mode=divided]').click();}
  if(extra.trafficMode==='signs')await page.locator('[data-action=traffic-mode][data-mode=signs]').click();
- await click(page,'main-game');await expect(page.locator('.game-preparation')).toBeVisible();await click(page,'begin-game');await page.evaluate(()=>window.advanceCompact(3000));
+ await click(page,'main-game');await expect(page.locator('.game-preparation')).toBeVisible();await click(page,'begin-game');await page.evaluate(()=>window.advanceCompact(3000));await waitForPlay(page);
 }
 
 for(const appearance of ['light','dark'])for(const [gameId,extra] of [['hunt',{}],['traffic',{}],['traffic',{trafficMode:'signs'}],['nback',{}],['stroop',{}]])test(`compact ${appearance}: ${gameId}${extra.trafficMode?' signs':''} keeps the full stimulus and controls visible without overlapping touch targets`,async({page})=>{

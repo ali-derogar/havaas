@@ -1,6 +1,31 @@
 import { FACTORIES } from '../../src/games/index.js';
 import { seededRandom } from '../../src/core/random.js';
 import { GAME_MAP } from '../../src/config.js';
+import {randomUUID} from 'node:crypto';
+import assert from 'node:assert/strict';
+
+export async function admitFixturePlay(call,sessionId){
+ const path=`/play-quota/runs/${randomUUID()}`;
+ const started=await call(path,{action:'start',sequence:1,sessionId});
+ assert.equal(started.status,200,JSON.stringify(started.data));
+ const finished=await call(path,{action:'finish',sequence:2});
+ assert.equal(finished.status,200,JSON.stringify(finished.data));
+}
+
+export async function prepareFixtureSession(client,path,{headers,data}){
+ const response=await client.post(path,{headers,data:{...data,clientPlayQuotaVersion:1}});
+ if(!response.ok())return response;
+ const {user}=await(await client.get('/api/auth/session')).json();
+ if(user.role==='user'){
+  const {id}=await response.json();
+  await admitFixturePlay(async(route,body)=>{
+   const result=await client.post('/api'+route,{headers,data:body});
+   return {status:result.status(),data:await result.json()};
+  },id);
+ }
+ return response;
+}
+
 export function playSession(run,{wrong=false,omit=false,timeout=false}={}){
  let now=0;const s=FACTORIES[run.settings.gameId]({...run.settings,experienceVersion:run.settings.experienceVersion??1,practice:run.kind==='baseline',now:()=>now,random:seededRandom(run.settings.seed)}),kind=GAME_MAP[s.gameId].kind;
  if(kind==='reaction')while(!s.done){if(s.review){s.continueReview();continue;}if(s.transitionClock){now+=3000;s.tick();continue;}if(s.gate)s.acknowledge();now+=100;if(!omit&&(s.current.target||wrong)&&s.current.scored!==false)s.respond();now+=s.intervalMs-100;s.tick();}

@@ -1,7 +1,8 @@
+import {waitForPlay} from '../helpers/browser-timing.mjs';
 import {test,expect,request} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 import {createProfileSettings,profileEntry} from '../../src/training-profiles.js';
 let seed,admin,csrf,player,childId,a,b;
 test.beforeAll(async()=>{
@@ -10,7 +11,7 @@ test.beforeAll(async()=>{
  for(const age of [6,10]){const settings=createProfileSettings('hard');profileEntry(settings,'traffic').timings.standard=age===6?{visibleMs:1500,intervalMs:2500}:{visibleMs:800,intervalMs:1800};const response=await admin.post('/api/admin/training-profiles',{headers:{'X-CSRF-Token':csrf},data:{name:`سخت کودکان تا ${age===6?'۶':'۱۰'} سال`,settings}});expect(response.status()).toBe(201);const profile=(await response.json()).profile;if(age===6)a=profile;else b=profile;}
  const link=await(await admin.post('/api/registration-links',{headers:{'X-CSRF-Token':csrf},data:{label:'آزمون پروفایل تمرین'}})).json(),guest=await request.newContext({baseURL:'http://127.0.0.1:4181'});
  try{const auth=await(await guest.get('/api/auth/session')).json(),response=await guest.post('/api/public/registration/complete',{headers:{'X-CSRF-Token':auth.csrfToken},data:{token:link.url.split('/').at(-1),username:'profile-'+randomUUID().slice(0,12),password:seed.password,profile:{firstName:'آزمون',lastName:'پروفایل',birthDate:'2016-01-01',grade:'پایهٔ ۳',school:'آزمون'}}});expect(response.status()).toBe(201);player=(await response.json()).user;childId=(await(await guest.get('/api/bootstrap')).json()).activeId;
-  const {csrfToken}=await(await guest.get('/api/auth/session')).json();for(const gameId of ['traffic','ark']){const run=await(await guest.post(`/api/children/${childId}/sessions`,{headers:{'X-CSRF-Token':csrfToken},data:{gameId,kind:'baseline',clientExperienceVersion:4}})).json();expect((await guest.post(`/api/children/${childId}/sessions/${run.id}/complete`,{headers:{'X-CSRF-Token':csrfToken},data:{result:playSession(run)}})).status()).toBe(200);}
+  const {csrfToken}=await(await guest.get('/api/auth/session')).json();for(const gameId of ['traffic','ark']){const run=await(await prepareFixtureSession(guest,`/api/children/${childId}/sessions`,{headers:{'X-CSRF-Token':csrfToken},data:{gameId,kind:'baseline',clientExperienceVersion:4}})).json();expect((await guest.post(`/api/children/${childId}/sessions/${run.id}/complete`,{headers:{'X-CSRF-Token':csrfToken},data:{result:playSession(run)}})).status()).toBe(200);}
  }finally{await guest.dispose();}
 });
 test.afterAll(async()=>{await admin?.dispose();});
@@ -92,7 +93,7 @@ test('the level selector assigns different named profiles per game and retains f
 test('a live profile edit changes the next game while current play and saved reports retain their snapshot',async({page})=>{
  await page.addInitScript(()=>{let now=0,id=0;const pending=new Map();performance.now=()=>now;requestAnimationFrame=fn=>{pending.set(++id,fn);return id;};cancelAnimationFrame=id=>pending.delete(id);window.advanceProfileGame=ms=>{now+=ms;const callbacks=[...pending.values()];pending.clear();for(const fn of callbacks)fn(now);};});
  await login(page,false);await page.locator('[data-action=open][data-game=traffic]').first().click();await expect(page.locator('.level-selector')).toContainText(a.name);
- const begun=page.waitForResponse(response=>response.url().endsWith('/sessions')&&response.request().method()==='POST');await page.locator('[data-action=main-game]').click();const run=await(await begun).json();expect(run.settings.trainingProfile.name).toBe(a.name);await page.locator('[data-action=begin-game]').click();await advance(page,3000);
+ const begun=page.waitForResponse(response=>response.url().endsWith('/sessions')&&response.request().method()==='POST');await page.locator('[data-action=main-game]').click();const run=await(await begun).json();expect(run.settings.trainingProfile.name).toBe(a.name);await page.locator('[data-action=begin-game]').click();await advance(page,3000);await waitForPlay(page);
  const changed=structuredClone(a.settings);profileEntry(changed,'traffic').level='medium';profileEntry(changed,'traffic').timings.standard={visibleMs:650,intervalMs:1950};
  try{
   await patchProfile(a.id,{name:'پروفایل تازهٔ کودکان',settings:changed});await expect(page.locator('.play-panel')).toHaveAttribute('data-interval-ms','2500');
@@ -110,7 +111,7 @@ test('stale profile edits retain the complete draft and require discard before r
 
 test('repeating a baseline keeps standard easy timing and never labels its result with the assigned custom profile',async({page})=>{
  await page.addInitScript(()=>{let now=0,id=0;const pending=new Map();performance.now=()=>now;requestAnimationFrame=fn=>{pending.set(++id,fn);return id;};cancelAnimationFrame=id=>pending.delete(id);window.advanceProfileGame=ms=>{now+=ms;const callbacks=[...pending.values()];pending.clear();for(const fn of callbacks)fn(now);};});
- await login(page,false);await page.goto('/#assessment');await page.locator('[data-action=assess-game][data-game=traffic]').click();await page.locator('[data-action=practice]').click();await expect(page.locator('.play-panel')).toHaveAttribute('data-interval-ms','1500');await expect(page.locator('.level-pill')).toContainText('آسان');await page.locator('[data-action=begin-game]').click();await advance(page,3000);
+ await login(page,false);await page.goto('/#assessment');await page.locator('[data-action=assess-game][data-game=traffic]').click();await page.locator('[data-action=practice]').click();await expect(page.locator('.play-panel')).toHaveAttribute('data-interval-ms','1500');await expect(page.locator('.level-pill')).toContainText('آسان');await page.locator('[data-action=begin-game]').click();await advance(page,3000);await waitForPlay(page);
  const saved=page.waitForResponse(response=>response.url().endsWith('/complete'));
  for(let i=0;i<5;i++){await advance(page,1500);await expect(page.locator('.practice-review')).toBeVisible();await page.locator('[data-action=continue-review]').click();}
  const response=await saved;expect(response.status()).toBe(200);expect(response.request().postDataJSON().result.trainingProfile).toBeUndefined();expect((await response.json()).record.result.trainingProfile).toBeUndefined();

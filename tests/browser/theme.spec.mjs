@@ -1,6 +1,7 @@
+import {waitForPlay} from '../helpers/browser-timing.mjs';
 import {test, expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 
 let seed;
 const key = 'havaas:color-scheme';
@@ -138,7 +139,7 @@ test('all seven games retain their scored fields and state when the chrome chang
   const auth = await (await page.request.get('/api/auth/session')).json(), headers = {'X-CSRF-Token': auth.csrfToken};
   const games = ['hunt', 'ark', 'space', 'traffic', 'search', 'nback', 'stroop'];
   for (const gameId of games) {
-    const response = await page.request.post(`/api/children/${seed.children[1].id}/sessions`, {headers, data: {clientExperienceVersion:4,gameId, kind: 'baseline'}});
+    const response = await prepareFixtureSession(page.request,`/api/children/${seed.children[1].id}/sessions`, {headers, data: {clientExperienceVersion:4,gameId, kind: 'baseline'}});
     expect(response.ok()).toBe(true);const run = await response.json();
     expect((await page.request.post(`/api/children/${seed.children[1].id}/sessions/${run.id}/complete`, {headers, data: {result: playSession(run)}})).ok()).toBe(true);
   }
@@ -147,7 +148,7 @@ test('all seven games retain their scored fields and state when the chrome chang
     await page.locator(`[data-action=open][data-game=${game}]`).first().click();
     await selector(page).selectOption('dark');await click(page, 'main-game');
     await expect(page.locator('.game-preparation')).toBeVisible();await darkSurface(page, '.game-preparation');
-    await click(page, 'begin-game');await page.evaluate(() => window.advanceThemeGame(3000));
+    await click(page, 'begin-game');await page.evaluate(() => window.advanceThemeGame(3000));await waitForPlay(page);
     await expect(page.locator('.play-panel')).toHaveAttribute('data-phase', 'playing');
     await selector(page).selectOption('light');
     const panel = await page.locator('.play-panel').elementHandle();
@@ -203,7 +204,7 @@ test('saved reports and anonymous family reports use dark surfaces and readable 
   const auth = await (await page.request.get('/api/auth/session')).json(), headers = {'X-CSRF-Token': auth.csrfToken};
   const child = seed.children[1].id;
   for (const kind of ['baseline', 'training']) {
-    const response = await page.request.post(`/api/children/${child}/sessions`, {headers, data: {gameId: 'traffic', kind}});
+    const response = await prepareFixtureSession(page.request,`/api/children/${child}/sessions`, {headers, data: {gameId: 'traffic', kind}});
     expect(response.ok()).toBe(true);const run = await response.json();
     expect((await page.request.post(`/api/children/${child}/sessions/${run.id}/complete`, {headers, data: {result: playSession(run)}})).ok()).toBe(true);
   }

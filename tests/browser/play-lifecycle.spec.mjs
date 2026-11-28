@@ -1,8 +1,8 @@
-import {trialMs} from '../helpers/browser-timing.mjs';
+import {trialMs,waitForPlay} from '../helpers/browser-timing.mjs';
 import {test,expect,request} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 
 let player,password;
 test.beforeAll(async()=>{
@@ -14,7 +14,7 @@ test.beforeAll(async()=>{
   const response=await guest.post('/api/public/registration/complete',{headers:{'X-CSRF-Token':session.csrfToken},data:{token:issued.url.split('/').at(-1),username:`lifecycle-${randomUUID().slice(0,12)}`,password,profile:{firstName:'آزمون',lastName:'ورودی',birthDate:'2016-01-01',grade:'پایهٔ ۳',school:'آزمون'}}});expect(response.status()).toBe(201);
   player=(await response.json()).user;
   const own=await(await guest.get('/api/bootstrap')).json(),authSession=await(await guest.get('/api/auth/session')).json(),headers={'X-CSRF-Token':authSession.csrfToken},childId=own.profiles[0].id;
-  for(const gameId of ['traffic','stroop']){const run=await(await guest.post(`/api/children/${childId}/sessions`,{headers,data:{clientExperienceVersion:4,gameId,kind:'baseline'}})).json();expect((await guest.post(`/api/children/${childId}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);}
+  for(const gameId of ['traffic','stroop']){const run=await(await prepareFixtureSession(guest,`/api/children/${childId}/sessions`,{headers,data:{clientExperienceVersion:4,gameId,kind:'baseline'}})).json();expect((await guest.post(`/api/children/${childId}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);}
  }finally{await admin.dispose();await guest.dispose();}
 });
 const action=(page,name)=>page.locator(`[data-action="${name}"]:visible`).first();
@@ -23,7 +23,7 @@ async function start(page,{practice=false,begin=true,gameId='traffic'}={}){
  await page.addInitScript(()=>{let now=0,id=0;const pending=new Map();performance.now=()=>now;requestAnimationFrame=fn=>{pending.set(++id,fn);return id;};cancelAnimationFrame=id=>pending.delete(id);window.advanceGame=ms=>{now+=ms;const callbacks=[...pending.values()];pending.clear();for(const fn of callbacks)fn(now);};});
  await page.goto('/');await page.locator('#login-form [name=identifier]').fill(player.username);await page.locator('#login-form [name=password]').fill(password);await page.locator('#login-form button[type=submit]').click();await expect(page.locator('.hero')).toBeVisible();
  await page.locator(`[data-action=open][data-game="${gameId}"]`).first().click();await expect(page.locator('.intro-layout')).toBeVisible();await page.evaluate(()=>{window.guidanceBeforeStart=window.guideStarts?.length||0;});await action(page,practice?'practice':'main-game').click();await expect(page.locator('.game-preparation')).toBeVisible();
- if(begin){await action(page,'begin-game').click();await advance(page,3000);}
+ if(begin){await action(page,'begin-game').click();await advance(page,3000);await waitForPlay(page);}
 }
 
 test('rotating during the countdown freezes the remaining preparation time until explicit resume',async({page})=>{
@@ -60,7 +60,7 @@ test('compact main preparation stays silent; automatic rule notices freeze on ro
  expect(await page.evaluate(()=>window.guideStarts.length)).toBe(await page.evaluate(()=>window.guidanceBeforeStart));
  await page.screenshot({path:'.local/verification/change-request-main-ready.png'});
  await action(page,'listen-guide').click();await expect.poll(()=>page.evaluate(()=>window.guideStarts.length)).toBeGreaterThan(await page.evaluate(()=>window.guidanceBeforeStart));
- await action(page,'begin-game').click();expect(await page.evaluate(()=>window.guideStarts.every(audio=>audio.paused))).toBe(true);await advance(page,3000);
+ await action(page,'begin-game').click();expect(await page.evaluate(()=>window.guideStarts.every(audio=>audio.paused))).toBe(true);await advance(page,3000);await waitForPlay(page);
  const spoken=await page.evaluate(()=>window.guideStarts.length),interval=await trialMs(page);
  for(let i=0;i<40;i++){await advance(page,interval);await expect(page.locator('.practice-review')).toHaveCount(0);}
  await expect(page.locator('.automatic-rule-notice')).toBeVisible();await expect(page.locator('.rule-sample,[data-action=acknowledge],#arena [data-action=listen-guide]')).toHaveCount(0);

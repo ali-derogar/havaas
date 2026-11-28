@@ -29,6 +29,7 @@ import {serializeCsv} from './csv.js';
 import {registerPwa} from './pwa.js';
 import {EXPERIENCE_VERSION} from '../src/config.js';
 import {registerGameTimings,sessionTiming} from './game-timing.js';
+import {createPlayQuota} from './play-quota.js';
 
 const PgStore=connectPg(session);
 const role=(req,roles)=>check(roles.includes(req.user.role),uiText('اجازهٔ این عملیات را ندارید.'),403,'FORBIDDEN');
@@ -40,7 +41,7 @@ export async function childAccess(db,user,id,write=false){
 export function profileDTO(child,user){const profile=user.role==='admin'?{...child.profile}:Object.fromEntries(['firstName','lastName','birthDate','grade','school'].map(key=>[key,child.profile[key]]));return {...profile,revision:child.revision,id:child.id,ownerUserId:child.owner_user_id,createdAt:child.created_at};}
 export function recordDTO(row,user){return {id:row.id,profileId:row.child_id,kind:row.kind,result:user.role==='admin'?row.result:reportResult(row.result),...(user.role==='admin'?{actorId:row.actor_id,legacyId:row.legacy_id}:{}),startedAt:row.started_at};}
 async function listChildren(db,user){return (await db.query("SELECT * FROM children WHERE $1='admin' OR owner_user_id=$2 ORDER BY created_at,id",[user.role,user.id])).rows;}
-export function createApp({pool,secret=process.env.SESSION_SECRET,production=process.env.NODE_ENV==='production',trustProxy=process.env.TRUST_PROXY==='1',staticRoot=resolve('dist'),loginLimit=15}={}){
+export function createApp({pool,secret=process.env.SESSION_SECRET,production=process.env.NODE_ENV==='production',trustProxy=process.env.TRUST_PROXY==='1',staticRoot=resolve('dist'),loginLimit=15,playQuotaClock}={}){
   check(typeof secret==='string'&&secret.length>=32&&!secret.includes('replace-with'),'SESSION_SECRET must contain at least 32 characters',500);
   normalizeAppOrigin(process.env.APP_ORIGIN);
   const app=express();app.disable('x-powered-by');if(trustProxy)app.set('trust proxy',1);
@@ -61,7 +62,9 @@ export function createApp({pool,secret=process.env.SESSION_SECRET,production=pro
   });
   const authLimit=rateLimit({windowMs:15*60*1000,limit:loginLimit,skipSuccessfulRequests:true,keyGenerator:req=>`${req.route.path}:${ipKeyGenerator(req.ip)}`,standardHeaders:true,legacyHeaders:false,message:{error:uiText('تلاش‌های زیادی انجام شده؛ کمی بعد دوباره امتحان کنید.'),code:'RATE_LIMITED'}});
   registerPublicReport(app,pool,rateLimit({windowMs:60*1000,limit:120,standardHeaders:true,legacyHeaders:false,message:{error:uiText('کمی بعد دوباره تلاش کنید.')}}));
-  registerAccounts(app,pool,{authLimit,role,profileDTO});
+  const playQuota=createPlayQuota(pool,{clock:playQuotaClock});
+  registerAccounts(app,pool,{authLimit,role,profileDTO,playQuota});
+  playQuota.register(app,role);
   registerReportLinks(app,pool,childAccess);
   registerAudit(app,pool,role);
   registerGameTimings(app,pool,{role,childAccess});
@@ -136,8 +139,11 @@ export function createApp({pool,secret=process.env.SESSION_SECRET,production=pro
     // Cached clients predating timing negotiation still run the original engine.
     const clientVersion=req.body.clientExperienceVersion??1;
     check([1,2,3,EXPERIENCE_VERSION].includes(clientVersion),uiText('نسخهٔ برنامه با سرور سازگار نیست؛ برنامه را به‌روزرسانی کنید.'),409,'CLIENT_VERSION_UNSUPPORTED');
+    const quotaRequired=req.user.role==='user';
+    check(!quotaRequired||req.body.clientPlayQuotaVersion===1,uiText('برای شروع بازی، برنامه را به‌روزرسانی کنید.'),428,'CLIENT_UPDATE_REQUIRED');
     const s=normalizeSettings(req.body,{experienceVersion:clientVersion}),kind=req.body.kind;check(['baseline','training'].includes(kind),uiText('نوع جلسه معتبر نیست.'));
     const run=await transaction(pool,async db=>{
+      await playQuota.checkNew(db,req.user);
       if(kind==='training')check((await db.query("SELECT 1 FROM game_sessions WHERE child_id=$1 AND kind='baseline' AND result->>'gameId'=$2 AND COALESCE(result->>'variant','standard')=$3 AND (result->>'protocolVersion')::int=$4 AND result IS NOT NULL AND ($5::boolean=false OR COALESCE((result->>'experienceVersion')::int,1)>=4) AND ($6::text='' OR COALESCE(result->>'locale','fa')=$6)",[req.params.id,s.gameId,s.variant,s.protocolVersion,clientVersion>=4&&['hunt','traffic','stroop'].includes(s.gameId),s.gameId==='stroop'?s.locale:''])).rowCount,uiText('اول ارزیابی پایه را انجام دهید.'),409,'BASELINE_REQUIRED');
       await db.query('INSERT INTO difficulty(child_id,game_id,variant,protocol) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[req.params.id,s.gameId,s.variant,s.protocolVersion]);
       const difficulty=(await db.query('SELECT * FROM difficulty WHERE child_id=$1 AND game_id=$2 AND variant=$3 AND protocol=$4 FOR UPDATE',[req.params.id,s.gameId,s.variant,s.protocolVersion])).rows[0];
@@ -145,7 +151,7 @@ export function createApp({pool,secret=process.env.SESSION_SECRET,production=pro
       const settings={...s,level:kind==='baseline'?'easy':difficulty.level,seed:randomBytes(4).readUInt32BE(),practice:kind==='baseline',reviewEnabled:kind==='baseline'};
       if(clientVersion>=4){settings.stimulusPlan=createStimulusPlan({...settings,practice:kind==='baseline'});if(s.gameId==='traffic')settings.trafficRouteVersion=1;}
       if(clientVersion>=3)Object.assign(settings,await sessionTiming(db,req.params.id,settings,kind));
-      return (await db.query('INSERT INTO game_sessions(id,child_id,actor_id,kind,settings,difficulty_revision) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[randomUUID(),req.params.id,req.user.id,kind,settings,difficulty.revision])).rows[0];
+      return (await db.query('INSERT INTO game_sessions(id,child_id,actor_id,kind,settings,difficulty_revision,play_quota_required) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[randomUUID(),req.params.id,req.user.id,kind,settings,difficulty.revision,quotaRequired])).rows[0];
     });const reference={...run.settings,feedbackMode:kind==='baseline'?'guided':'continuous',stimulusFamily:run.settings.theme};res.status(201).json({id:run.id,settings:run.settings,kind:run.kind,...(req.body.view==='panel'?{bestScore:await bestScoreFor(pool,req.params.id,reference,kind)}:{})});
   });
   app.get('/api/children/:id/sessions/:sessionId',async(req,res)=>{await childAccess(pool,req.user,req.params.id);uuid(req.params.sessionId);const row=(await pool.query('SELECT * FROM game_sessions WHERE id=$1 AND child_id=$2',[req.params.sessionId,req.params.id])).rows[0];check(row,uiText('جلسه پیدا نشد.'),404);res.json({record:recordDTO(row,req.user)});});
@@ -155,6 +161,7 @@ export function createApp({pool,secret=process.env.SESSION_SECRET,production=pro
       const run=(await db.query('SELECT * FROM game_sessions WHERE id=$1 AND child_id=$2 FOR UPDATE',[req.params.sessionId,req.params.id])).rows[0];check(run&&run.actor_id===req.user.id,uiText('جلسهٔ متعلق به این حساب پیدا نشد.'),404);
       if(run.result)return run;
       const result=canonicalResult(run,req.body.result),s=run.settings;
+      await playQuota.complete(db,req.user,run);
       await db.query(`UPDATE difficulty SET level=$1,revision=revision+1,updated_at=now() WHERE child_id=$2 AND game_id=$3 AND variant=$4 AND protocol=$5 AND mode='adaptive' AND revision=$6`,[recommendLevel(result).level,run.child_id,s.gameId,s.variant,s.protocolVersion,run.difficulty_revision]);
       return (await db.query('UPDATE game_sessions SET result=$1,finished_at=now() WHERE id=$2 RETURNING *',[result,run.id])).rows[0];
     });res.json({record:recordDTO(row,req.user),...(req.body.view==='panel'?{panelSummary:await panelSummary(pool,req.params.id,req.get('X-App-Locale')==='en'?'en':'fa'),bestScore:await bestScoreFor(pool,req.params.id,row.result,row.kind)}:{})});

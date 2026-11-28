@@ -2,7 +2,7 @@ import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {createApp} from '../server/app.js';
 import {testDatabase,seedAccounts} from './helpers/database.mjs';
-import {playSession} from './helpers/play-session.mjs';
+import {admitFixturePlay,playSession} from './helpers/play-session.mjs';
 import {migrate} from '../server/db.js';
 
 const source=process.env.TEST_DATABASE_URL||process.env.DATABASE_URL;
@@ -24,7 +24,7 @@ const globalPath='/admin/game-timings';
 const childPath=()=>`/children/${seed.children[0].id}/game-timings`;
 const hard=data=>data.levels.find(row=>row.level==='hard');
 async function save(path,key,timing){const current=await admin.call(`${path}?${query(key)}`);assert.equal(current.status,200);return admin.call(path,'PATCH',{...key,timing,expectedRevision:current.data.levels.find(row=>row.level===key.level).revision});}
-async function start(kind,version=3,extra={}){const response=await user.call(`/children/${seed.children[0].id}/sessions`,'POST',{gameId:'traffic',kind,clientExperienceVersion:version,...extra});assert.equal(response.status,201,JSON.stringify(response.data));return response.data;}
+async function start(kind,version=3,extra={}){const response=await user.call(`/children/${seed.children[0].id}/sessions`,'POST',{gameId:'traffic',kind,clientExperienceVersion:version,clientPlayQuotaVersion:1,...extra});assert.equal(response.status,201,JSON.stringify(response.data));await admitFixturePlay((path,body)=>user.call(path,'POST',body),response.data.id);return response.data;}
 async function complete(run){const response=await user.call(`/children/${seed.children[0].id}/sessions/${run.id}/complete`,'POST',{result:playSession(run)});assert.equal(response.status,200,JSON.stringify(response.data));return response.data.record;}
 
 apiTest('timing policies inherit, override, reset and isolate each user, mode and level',async()=>{

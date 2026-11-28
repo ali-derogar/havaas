@@ -1,6 +1,7 @@
+import {waitForPlay} from '../helpers/browser-timing.mjs';
 import {test,expect,request} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 
 let seed;
 test.beforeAll(async()=>{seed=JSON.parse(await readFile('.local/e2e-credentials.json','utf8'));});
@@ -10,7 +11,7 @@ const click=(page,action)=>page.locator(`[data-action="${action}"]:visible`).fir
 async function login(page){await page.goto('/');await page.locator('#login-form [name=identifier]').fill(seed.users.otherUser.username);await page.locator('#login-form [name=password]').fill(seed.password);await page.locator('#login-form button[type=submit]').click();await expect(page.locator('.hero')).toBeVisible();}
 async function setupMain(page,level,options={}){
  const {csrfToken}=await(await page.request.get('/api/auth/session')).json();
- const run=await(await page.request.post(`/api/children/${seed.children[1].id}/sessions`,{headers:{'X-CSRF-Token':csrfToken},data:{clientExperienceVersion:4,gameId:'search',kind:'baseline',...options}})).json();
+ const run=await(await prepareFixtureSession(page.request,`/api/children/${seed.children[1].id}/sessions`,{headers:{'X-CSRF-Token':csrfToken},data:{clientExperienceVersion:4,gameId:'search',kind:'baseline',...options}})).json();
  expect((await page.request.post(`/api/children/${seed.children[1].id}/sessions/${run.id}/complete`,{headers:{'X-CSRF-Token':csrfToken},data:{result:playSession(run)}})).ok()).toBe(true);
  const admin=await request.newContext({baseURL:'http://127.0.0.1:4181'});
  try{
@@ -26,7 +27,7 @@ async function start(page,practice=false,{material='shapes',layout='grid',target
  }
  await click(page,practice?'practice':'main-game');await expect(page.locator('.search-preparation')).toBeVisible();
 }
-async function begin(page){await click(page,'begin-game');await advance(page,3000);await expect(page.locator('.clue-preview')).toBeVisible();}
+async function begin(page){await click(page,'begin-game');await advance(page,3000);await waitForPlay(page);await expect(page.locator('.clue-preview')).toBeVisible();}
 const samples=page=>page.locator('.preview-target .symbol').evaluateAll(nodes=>nodes.map(node=>node.outerHTML));
 const choiceIndex=(page,target)=>page.locator('.search-choice').evaluateAll((nodes,target)=>nodes.find(node=>node.querySelector('.symbol').outerHTML===target).dataset.index,target);
 async function leave(page){await click(page,'pause');await click(page,'home');await expect(page.locator('.hero')).toBeVisible();}

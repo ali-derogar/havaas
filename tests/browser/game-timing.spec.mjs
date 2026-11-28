@@ -1,7 +1,8 @@
+import {waitForPlay} from '../helpers/browser-timing.mjs';
 import {test,expect,request} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 
 let seed,admin,csrf,player,childId;
 const key={gameId:'traffic',variant:'standard',timingFamily:'standard',level:'hard'};
@@ -16,7 +17,7 @@ test.beforeAll(async()=>{
  try{
   const session=await(await guest.get('/api/auth/session')).json(),registered=await guest.post('/api/public/registration/complete',{headers:{'X-CSRF-Token':session.csrfToken},data:{token:link.url.split('/').at(-1),username:`timings-${randomUUID().slice(0,12)}`,password:seed.password,profile:{firstName:'آزمون',lastName:'زمان‌بندی',birthDate:'2016-01-01',grade:'پایهٔ ۳',school:'آزمون'}}});expect(registered.status()).toBe(201);player=(await registered.json()).user;
   childId=(await(await guest.get('/api/bootstrap')).json()).activeId;const {csrfToken}=await(await guest.get('/api/auth/session')).json();
-  const run=await(await guest.post(`/api/children/${childId}/sessions`,{headers:{'X-CSRF-Token':csrfToken},data:{gameId:'traffic',kind:'baseline',clientExperienceVersion:4}})).json();expect((await guest.post(`/api/children/${childId}/sessions/${run.id}/complete`,{headers:{'X-CSRF-Token':csrfToken},data:{result:playSession(run)}})).status()).toBe(200);
+  const run=await(await prepareFixtureSession(guest,`/api/children/${childId}/sessions`,{headers:{'X-CSRF-Token':csrfToken},data:{gameId:'traffic',kind:'baseline',clientExperienceVersion:4}})).json();expect((await guest.post(`/api/children/${childId}/sessions/${run.id}/complete`,{headers:{'X-CSRF-Token':csrfToken},data:{result:playSession(run)}})).status()).toBe(200);
  }finally{await guest.dispose();}
  expect((await admin.patch(`/api/children/${childId}/difficulty`,{headers:{'X-CSRF-Token':csrf},data:{gameId:'traffic',mode:'fixed',level:'hard'}})).ok()).toBe(true);
 });
@@ -36,7 +37,7 @@ test('one automatic guide per visit; manual speech freezes custom gameplay and r
  await page.locator('[data-action=traffic-mode][data-mode=signs]').click();
  await expect(page.locator('[data-action=traffic-mode][data-mode=signs]')).toHaveAttribute('aria-pressed','true');expect(await page.evaluate(()=>window.spoken.length)).toBe(1);
  await page.locator('[data-action=traffic-mode][data-mode=circles]').click();await expect(page.locator('[data-action=traffic-mode][data-mode=circles]')).toHaveAttribute('aria-pressed','true');
- await action(page,'main-game').click();await expect(page.locator('.game-preparation')).toBeVisible();expect(await page.evaluate(()=>window.spoken.length)).toBe(1);await action(page,'begin-game').click();await advance(page,3000);
+ await action(page,'main-game').click();await expect(page.locator('.game-preparation')).toBeVisible();expect(await page.evaluate(()=>window.spoken.length)).toBe(1);await action(page,'begin-game').click();await advance(page,3000);await waitForPlay(page);
  await expect(page.locator('.play-panel')).toHaveAttribute('data-visible-ms','1500');await expect(page.locator('.play-panel')).toHaveAttribute('data-interval-ms','2500');await advance(page,1499);await expect(page.locator('.stimulus-shell')).toBeVisible();await advance(page,1);await expect(page.locator('.stimulus-shell')).toBeHidden();await expect(action(page,'respond')).toBeEnabled();
  await page.locator('.play-heading-actions [data-action=listen-guide]').click();await expect(page.locator('#modal')).toBeVisible();expect(await page.evaluate(()=>window.spoken.length)).toBe(2);const frozen=await page.locator('#time').textContent(),position=await page.locator('#position').textContent();await advance(page,60000);await expect(page.locator('#time')).toHaveText(frozen);await expect(page.locator('#position')).toHaveText(position);
  await page.screenshot({path:'.local/verification/game_audio_paused.png'});await action(page,'resume').click();expect(await page.evaluate(()=>window.spoken.every(audio=>audio.paused))).toBe(true);
@@ -44,7 +45,7 @@ test('one automatic guide per visit; manual speech freezes custom gameplay and r
 });
 
 test('practice reviews and repeats stay silent and retain the selected timing snapshot',async({page})=>{
- await configure(path(),{visibleMs:650,intervalMs:1950});await instrument(page);await login(page);await page.locator('[data-action=open][data-game=traffic]').first().click();await action(page,'practice').click();await expect(page.locator('.game-preparation')).toBeVisible();await expect(page.locator('.play-panel')).toHaveAttribute('data-interval-ms','1950');await action(page,'begin-game').click();await advance(page,3000);
+ await configure(path(),{visibleMs:650,intervalMs:1950});await instrument(page);await login(page);await page.locator('[data-action=open][data-game=traffic]').first().click();await action(page,'practice').click();await expect(page.locator('.game-preparation')).toBeVisible();await expect(page.locator('.play-panel')).toHaveAttribute('data-interval-ms','1950');await action(page,'begin-game').click();await advance(page,3000);await waitForPlay(page);
  for(let i=0;i<5;i++){await advance(page,1950);await expect(page.locator('.practice-review')).toBeVisible();expect(await page.evaluate(()=>window.spoken.length)).toBe(1);await action(page,'continue-review').click();}
  await expect(page.locator('.result-card')).toBeVisible();await configure(path(),{visibleMs:1500,intervalMs:2500});await action(page,'repeat-practice').click();await expect(page.locator('.play-panel')).toHaveAttribute('data-interval-ms','1950');expect(await page.evaluate(()=>window.spoken.length)).toBe(1);
 });

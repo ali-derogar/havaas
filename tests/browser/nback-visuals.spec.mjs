@@ -1,7 +1,7 @@
-import {trialMs} from '../helpers/browser-timing.mjs';
+import {trialMs,waitForPlay} from '../helpers/browser-timing.mjs';
 import {test,expect,request} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 
 let seed;
 test.beforeAll(async()=>{seed=JSON.parse(await readFile('.local/e2e-credentials.json','utf8'));});
@@ -11,7 +11,7 @@ const click=(page,action)=>page.locator(`[data-action="${action}"]:visible`).fir
 async function login(page){await page.goto('/');await page.locator('#login-form [name=identifier]').fill(seed.users.otherUser.username);await page.locator('#login-form [name=password]').fill(seed.password);await page.locator('#login-form button[type=submit]').click();await expect(page.locator('.hero')).toBeVisible();}
 async function setup(page,level,material){
  const options={gameId:'nback',material},base=await(await page.request.get('/api/auth/session')).json();
- const run=await(await page.request.post(`/api/children/${seed.children[1].id}/sessions`,{headers:{'X-CSRF-Token':base.csrfToken},data:{clientExperienceVersion:4,...options,kind:'baseline'}})).json();
+ const run=await(await prepareFixtureSession(page.request,`/api/children/${seed.children[1].id}/sessions`,{headers:{'X-CSRF-Token':base.csrfToken},data:{clientExperienceVersion:4,...options,kind:'baseline'}})).json();
  expect((await page.request.post(`/api/children/${seed.children[1].id}/sessions/${run.id}/complete`,{headers:{'X-CSRF-Token':base.csrfToken},data:{result:playSession(run)}})).ok()).toBe(true);
  const api=await request.newContext({baseURL:'http://127.0.0.1:4181'});
  try{let auth=await(await api.get('/api/auth/session')).json();auth=await(await api.post('/api/auth/login',{headers:{'X-CSRF-Token':auth.csrfToken},data:{identifier:seed.users.admin.username,password:seed.password}})).json();expect((await api.patch(`/api/children/${seed.children[1].id}/difficulty`,{headers:{'X-CSRF-Token':auth.csrfToken},data:{...options,level,mode:'fixed'}})).ok()).toBe(true);}finally{await api.dispose();}
@@ -19,7 +19,7 @@ async function setup(page,level,material){
 }
 async function open(page,material){await page.locator('[data-action=open][data-game=nback]').first().click();const option=page.locator(`[data-action=material][data-material="${material}"]`);if(await option.getAttribute('aria-pressed')!=='true')await option.click();}
 async function start(page,practice){await click(page,practice?'practice':'main-game');await expect(page.locator('.memory-preparation')).toBeVisible();}
-async function begin(page){await click(page,'begin-game');await advance(page,3000);await expect(page.locator('.memory-stage')).toBeVisible();}
+async function begin(page){await click(page,'begin-game');await advance(page,3000);await waitForPlay(page);await expect(page.locator('.memory-stage')).toBeVisible();}
 const current=page=>page.locator('.stimulus-shell .symbol').evaluate(node=>node.outerHTML);
 async function warmup(page,n,visibleMs){
  const seen=[];

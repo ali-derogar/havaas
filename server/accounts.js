@@ -22,7 +22,7 @@ async function issue(db,req,user,purpose){
  await db.query('INSERT INTO invitations(id,token_hash,role,purpose,created_by,user_id,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7)',[randomUUID(),digest(raw),user.role,purpose,req.user.id,user.id,expiresAt]);
  return {url:appLink(req,`invite/${raw}`),expiresAt};
 }
-export function registerAccounts(app,pool,{authLimit,role,profileDTO}){
+export function registerAccounts(app,pool,{authLimit,role,profileDTO,playQuota}){
  registerPublicRegistration(app,pool,{authLimit,accountTransaction,creatorActive,signIn});
  app.get('/api/auth/session',async(req,res)=>{await save(req);res.json({user:req.user?publicUser(req.user):null,csrfToken:req.session.csrf});});
  app.post('/api/auth/login',authLimit,async(req,res)=>{
@@ -65,7 +65,7 @@ export function registerAccounts(app,pool,{authLimit,role,profileDTO}){
   const rows=(await pool.query(`WITH members AS (${userStats}) SELECT * FROM members ${filter} ORDER BY ${order} LIMIT $4 OFFSET $5`,[...params,pageSize,(effectivePage-1)*pageSize])).rows;
   res.json({users:rows.map(memberDTO),pagination:{page:effectivePage,pageSize,total,pages}});
  });
- app.get('/api/users/:id',async(req,res)=>{role(req,['admin']);uuid(req.params.id);const u=(await pool.query(userStats+' WHERE u.id=$1',[req.params.id])).rows[0];check(u,uiText('حساب پیدا نشد.'),404);const child=u.childId?(await pool.query('SELECT * FROM children WHERE id=$1',[u.childId])).rows[0]:null;res.json({user:memberDTO(u),profile:child?profileDTO(child,req.user):null});});
+ app.get('/api/users/:id',async(req,res)=>{role(req,['admin']);uuid(req.params.id);const u=(await pool.query(userStats+' WHERE u.id=$1',[req.params.id])).rows[0];check(u,uiText('حساب پیدا نشد.'),404);const child=u.childId?(await pool.query('SELECT * FROM children WHERE id=$1',[u.childId])).rows[0]:null;res.json({user:memberDTO(u),profile:child?profileDTO(child,req.user):null,playQuota:await playQuota.read(u)});});
  app.post('/api/users',async(req,res)=>{
   role(req,['admin']);const username=usernameOf(req.body.username),name=nameOf(req.body.name||`${req.body.profile?.firstName||''} ${req.body.profile?.lastName||''}`),accountRole=req.body.role;check(['admin','user'].includes(accountRole),uiText('نقش معتبر نیست.'));const invite=req.body.method==='invite';check(invite||req.body.method==='direct',uiText('روش ایجاد حساب معتبر نیست.'));
   const hash=invite?null:await passwordHash(req.body.password),email=req.body.email?emailOf(req.body.email):null;

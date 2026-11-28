@@ -1,7 +1,7 @@
 import {test,expect,request} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {playSession} from '../helpers/play-session.mjs';
+import {playSession,prepareFixtureSession} from '../helpers/play-session.mjs';
 let seed,admin,csrf,account,guest,child;
 test.beforeAll(async()=>{seed=JSON.parse(await readFile('.local/e2e-credentials.json','utf8'));});
 test.beforeEach(async()=>{
@@ -62,7 +62,7 @@ test('panels: a saved edit is acknowledged before refresh failure and retry only
 
 test('panels: session history and raw outcomes load on demand, with independent selection and public pagination',async({page,browser})=>{
  const auth=await(await guest.get('/api/auth/session')).json(),headers={'X-CSRF-Token':auth.csrfToken};
- for(let i=0;i<26;i++){const run=await(await guest.post(`/api/children/${child.id}/sessions`,{headers,data:{gameId:'traffic',kind:i?'training':'baseline',clientExperienceVersion:2}})).json();expect((await guest.post(`/api/children/${child.id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);}
+ for(let i=0;i<26;i++){const run=await(await prepareFixtureSession(guest,`/api/children/${child.id}/sessions`,{headers,data:{gameId:'traffic',kind:i?'training':'baseline',clientExperienceVersion:2}})).json();expect((await guest.post(`/api/children/${child.id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);}
  let reports=0,details=0;page.on('request',r=>{const path=new URL(r.url()).pathname;if(path.endsWith('/reports'))reports++;if(/\/sessions\/[^/]+$/.test(path)&&r.method()==='GET')details++;});
  await inspect(page);expect(reports).toBe(0);await expect(page.locator('.session-history')).toHaveCount(0);await tab(page,'sessions').click();await expect(page.locator('.session-history tbody tr')).toHaveCount(20);expect(details).toBe(0);
  await page.locator('[data-action=report-page][data-page="2"]').click();await expect(page.locator('.session-history tbody tr')).toHaveCount(5);await page.locator('.session-history [data-action=select-record]').last().click();await page.locator('.outcome-details>summary').click();await expect(page.locator('.outcome-details tbody tr')).toHaveCount(150);expect(details).toBe(1);
@@ -136,7 +136,7 @@ for(const section of ['details','difficulty'])for(const succeeds of [false,true]
 });
 
 test('panels: switching the reviewed child clears an unavailable variant instead of failing the report',async({page})=>{
- const auth=await(await guest.get('/api/auth/session')).json(),headers={'X-CSRF-Token':auth.csrfToken},run=await(await guest.post(`/api/children/${child.id}/sessions`,{headers,data:{gameId:'hunt',kind:'baseline',targetCount:2,clientExperienceVersion:2}})).json();expect((await guest.post(`/api/children/${child.id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);
+ const auth=await(await guest.get('/api/auth/session')).json(),headers={'X-CSRF-Token':auth.csrfToken},run=await(await prepareFixtureSession(guest,`/api/children/${child.id}/sessions`,{headers,data:{gameId:'hunt',kind:'baseline',targetCount:2,clientExperienceVersion:2}})).json();expect((await guest.post(`/api/children/${child.id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);
  const other=await admin.post('/api/users',{headers:{'X-CSRF-Token':csrf},data:{username:'empty-'+randomUUID().slice(0,10),name:'مراجع خالی',role:'user',method:'direct',password:seed.password,profile:{firstName:'بدون',lastName:'جلسه',birthDate:'2016-01-01',grade:'پایهٔ ۳',school:'مدرسه'}}});expect(other.status()).toBe(201);const second=await other.json();
  await inspect(page);await tab(page,'sessions').click();await page.locator('[data-report-filter=kind]').selectOption('baseline');await expect(page.locator('.session-history tbody tr')).toHaveCount(1);await page.locator('[data-report-filter=variant]').selectOption('divided');await expect(page.locator('[data-report-filter=variant]')).toHaveValue('divided');await page.locator('#report-profile').selectOption(second.profile.id);await expect(page.locator('.user-heading')).toContainText('بدون جلسه');await tab(page,'sessions').click();await expect(page.locator('#user-sessions .session-history')).toBeVisible();await expect(page.locator('[data-report-filter=variant]')).toHaveValue('');await expect(page.locator('#user-sessions')).toContainText('جلسه‌ای ثبت نشده');
 });
