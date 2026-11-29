@@ -638,10 +638,10 @@ function showPlayPauseMessage(message){
 async function resumePlayQuota(run){
   if(quotaResumeAttempt===run)return;
   quotaResumeAttempt=run;
-  const button=modal.querySelector('[data-action="resume"]');
+  const session=engine,button=modal.querySelector('[data-action="resume"]');
   if(button)button.disabled=true;
   try{
-    if(await run.resume()&&playQuotaRun===run&&route==='play'&&!document.hidden)closeModal();
+    if(await run.resume()&&playQuotaRun===run&&engine===session&&route==='play'&&playPhase==='playing'&&!document.hidden&&!launchAttempt)closeModal({quotaResumed:true});
   }catch(error){
     if(playQuotaRun!==run||route!=='play')return;
     showError(error);
@@ -650,9 +650,9 @@ async function resumePlayQuota(run){
     if(button)button.disabled=false;
   }
 }
-function closeModal() {
+function closeModal({quotaResumed=false}={}) {
   if(route==='play'&&document.hidden)return;
-  if(route==='play'&&playPhase==='playing'&&playQuotaRun&&!playQuotaRun.valid())return resumePlayQuota(playQuotaRun);
+  if(route==='play'&&playPhase==='playing'&&playQuotaRun&&!quotaResumed)return resumePlayQuota(playQuotaRun);
   guidance.stop();
   if(modal.open) modal.close();
   if(route==='play'&&engine){if(playPhase==='countdown')preparationClock?.resume();else if(playPhase==='playing'&&engine.paused)engine.resume();updatePlay();}

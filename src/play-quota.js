@@ -36,35 +36,44 @@ export class PlayQuotaRun {
   const sequence=++this.sequence,sentAt=Date.now();
   const data=await this.request(`/play-quota/runs/${this.id}`,{method:'POST',body:{action,sequence,...body},
    headers:quotaHeaders(this.accountId),keepalive,signal:AbortSignal.timeout(REQUEST_TIMEOUT_MS)});
-  return {data,sentAt,sequence};
+  return {data,sentAt,receivedAt:Date.now(),sequence};
  }
- accept({data,sentAt,sequence}){
-  if(this.stopped||sequence<this.acknowledged)return;
+ accept({data,receivedAt,sequence}){
+  if(this.stopped||sequence<=this.acknowledged)return;
   this.acknowledged=sequence;
-  this.deadline=sentAt+data.leaseMs;
+  this.deadline=receivedAt+data.leaseMs;
   clearTimeout(this.expiryTimer);
   const delay=Math.max(0,Math.min(data.leaseMs,this.deadline-Date.now()));
   this.expiryTimer=setTimeout(()=>this.expire(),delay);
   this.onStatus(data.quota);
  }
  async acquire(action,active){
-  const response=await this.command(action,{active,...(action==='start'&&this.sessionId?{sessionId:this.sessionId}:{})});
-  if(this.stopped){
-   // Retry the close if the start succeeded while the page was moving away.
-   if(action==='start')void this.command(this.stopped,{},true).catch(()=>{});
-   return false;
-  }
-  this.started=true;
-  this.expired=false;
   this.active=active;
-  this.accept(response);
-  this.heartbeatTimer??=setInterval(()=>{
-   if(!document.hidden&&this.valid())void this.pulse();
-  },HEARTBEAT_MS);
-  return this.valid();
+  try{
+   const response=await this.command(action,{active,...(action==='start'&&this.sessionId?{sessionId:this.sessionId}:{})});
+   if(this.stopped){
+    // Retry the close if the start succeeded while the page was moving away.
+    if(action==='start')void this.command(this.stopped,{},true).catch(()=>{});
+    return false;
+   }
+   this.started=true;
+   this.expired=false;
+   this.accept(response);
+   this.heartbeatTimer??=setInterval(()=>{
+    if(!document.hidden&&this.valid())void this.pulse();
+   },HEARTBEAT_MS);
+   return this.valid();
+  }catch(error){
+   if(!this.stopped&&action==='start')await this.stop('abandon');
+   if(!this.stopped&&action==='resume'){
+    this.active=false;
+    void this.command('heartbeat',{active:false},true).catch(()=>{});
+   }
+   throw error;
+  }
  }
  start(){return this.acquire('start',false);}
- resume(){return this.acquire('resume',false);}
+ resume(){return this.acquire('resume',true);}
  expire(error){
   if(this.expired||this.stopped)return;
   this.expired=true;
@@ -86,9 +95,9 @@ export class PlayQuotaRun {
   }
  }
  setActive(active){
-  if(this.active===active||!this.valid())return;
+  if(this.active===active||!this.valid())return Promise.resolve(this.valid());
   this.active=active;
-  void this.pulse();
+  return this.pulse();
  }
  async stop(action){
   if(this.stopped)return;

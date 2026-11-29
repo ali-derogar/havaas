@@ -22,22 +22,24 @@ export class ReactionSession extends Session {
       }
       return;
     }
-    if (this.done || this.paused || this.gate || this.clock.elapsed - this.onset < this.intervalMs) return;
-    const old = this.current;
-    if (old.scored !== false) this.record(old.target, !!this.response, this.response?.reactionMs ?? null, { phase: old.phase, stimulus: old.stimulus, ...(this.response ? { selectedTarget: this.response.selectedTarget, selectedStimulus: this.response.selectedStimulus } : {}) });
-    if (old.scored !== false && !this.response) {
-      this.feedback = old.target ? uiText('هدف از دست رفت؛ در نوبت بعد با دقت نگاه کن.') : uiText('آفرین! به محرک غیرهدف پاسخ ندادی.');
-      this.feedbackKind = old.target ? 'wrong' : 'good';
+    const elapsed=this.clock.elapsed;
+    while(!this.done&&!this.paused&&!this.gate&&elapsed-this.onset>=this.intervalMs){
+      const old=this.current,deadline=this.onset+this.intervalMs;
+      if (old.scored !== false) this.record(old.target, !!this.response, this.response?.reactionMs ?? null, { atMs:Math.round(deadline),phase: old.phase, stimulus: old.stimulus, ...(this.response ? { selectedTarget: this.response.selectedTarget, selectedStimulus: this.response.selectedStimulus } : {}) });
+      if (old.scored !== false && !this.response) {
+        this.feedback = old.target ? uiText('هدف از دست رفت؛ در نوبت بعد با دقت نگاه کن.') : uiText('آفرین! به محرک غیرهدف پاسخ ندادی.');
+        this.feedbackKind = old.target ? 'wrong' : 'good';
+      }
+      if (old.scored !== false && this.reviewEnabled) {
+        this.beginReview({kind:'reaction',trial:old,outcome:this.outcomes.at(-1)});return;
+      }
+      this.advanceTrial(deadline);
     }
-    if (old.scored !== false && this.reviewEnabled) {
-      this.beginReview({kind:'reaction',trial:old,outcome:this.outcomes.at(-1)});return;
-    }
-    this.advanceTrial();
   }
-  advanceTrial() {
+  advanceTrial(atMs=this.clock.elapsed) {
     const old=this.current;this.index++;this.response=null;
     if(this.index>=this.trials.length){this.finish();return;}
-    this.onset=this.clock.elapsed;
+    this.onset=atMs;
     if(old.phase!==this.current.phase){
       this.onPhaseChange?.(this.current.phase);
       if(this.experienceVersion>=2&&this.experienceVersion<4&&!this.practice&&this.gameId==='hunt')return;

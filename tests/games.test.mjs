@@ -169,7 +169,15 @@ test('a corrupted best score is replaced by a valid session result',()=>{
 test('a late reaction cannot be assigned to the next, unseen stimulus',()=>{
   const t=clock(),s=new ReactionSession({gameId:'hunt',now:t.now,experienceVersion:1},[{target:true,phase:0},{target:true,phase:0}]);
   t.advance(1001);assert.equal(s.respond(),null);assert.equal(s.index,1);assert.equal(s.response,null);assert.equal(s.metrics.misses,1);assert.equal(s.metrics.hits,0);
-  t.advance(200);assert.equal(s.respond(),true);t.advance(800);s.tick();assert.equal(s.result.hits,1);assert.equal(s.result.omissions,1);assert.equal(s.result.meanReactionMs,200);
+  t.advance(199);assert.equal(s.respond(),true);t.advance(800);s.tick();assert.equal(s.result.hits,1);assert.equal(s.result.omissions,1);assert.equal(s.result.meanReactionMs,200);
+});
+test('a delayed reaction frame settles every expired trial at its original deadline',()=>{
+ const t=clock(),s=new ReactionSession({gameId:'hunt',now:t.now,experienceVersion:1},Array.from({length:5},()=>({target:true,phase:0})));
+ t.advance(3500);s.tick();
+ assert.equal(s.index,3);assert.equal(s.onset,3000);assert.equal(s.remainingMs,500);
+ assert.deepEqual(s.outcomes.map(outcome=>outcome.atMs),[1000,2000,3000]);
+ assert.equal(s.metrics.misses,3);assert.equal(s.metrics.hits,0);
+ t.advance(200);assert.equal(s.respond(),true);t.advance(300);s.tick();assert.equal(s.outcomes.at(-1).atMs,4000);
 });
 test('direct stimulus input validates visibility, trial identity and one response per trial',()=>{
   const t=clock(),s=new ReactionSession({gameId:'hunt',level:'hard',now:t.now,experienceVersion:1},[{target:true,phase:0},{target:false,phase:0}]);

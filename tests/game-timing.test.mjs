@@ -9,6 +9,7 @@ import {comparableRecords} from '../src/core/reports.js';
 import {inspectLegacy} from '../server/imports.js';
 import {reportsView} from '../src/client-ui.js';
 import {playSession} from './helpers/play-session.mjs';
+import {seededRandom} from '../src/core/random.js';
 
 test('every supported mode and level has valid defaults, including separate moving hunt timings',()=>{
  for(const game of GAMES)for(const variant of TIMING_VARIANTS[game.id]||['standard'])for(const level of Object.keys(LEVELS))for(const timingFamily of game.id==='hunt'?['static','moving']:['standard']){
@@ -34,6 +35,21 @@ for(const game of GAMES)for(const level of ['easy','hard'])test(`custom timing e
   const bad=structuredClone(payload);bad.outcomes[0].atMs=700;assert.throws(()=>canonicalResult(run,bad));
  }else{
   const bad=structuredClone(payload);bad.events.at(-1).atMs=5203;bad.durationMs=5203;assert.throws(()=>canonicalResult(run,bad));
+ }
+});
+test('delayed reaction traces retain protocol spacing and pass server validation',()=>{
+ for(const game of GAMES.filter(game=>game.kind==='reaction'))for(const experienceVersion of [1,2,3,4]){
+  let now=0,guard=0;const settings={...normalizeSettings({gameId:game.id},{experienceVersion}),seed:42},run={id:`delayed-${game.id}-${experienceVersion}`,kind:'training',settings};
+  const engine=FACTORIES[game.id]({...settings,now:()=>now,random:seededRandom(42)});
+  while(!engine.done&&guard++<500){
+   if(engine.transitionClock){now+=3000;engine.tick();}
+   else if(engine.gate)engine.acknowledge();
+   else if(engine.review)engine.continueReview();
+   else{now+=3500;engine.tick();}
+  }
+  assert.ok(engine.done);assert.equal(engine.outcomes.length,engine.total);
+  const result=canonicalResult(run,engine.result);assert.equal(result.outcomes.length,engine.outcomes.length);
+  for(let i=1;i<result.outcomes.length;i++)assert.ok(result.outcomes[i].atMs>=result.outcomes[i-1].atMs+engine.intervalMs);
  }
 });
 test('custom exposure, search preview and mission expiry respect precise boundaries and pauses',()=>{

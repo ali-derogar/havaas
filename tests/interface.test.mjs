@@ -44,7 +44,7 @@ async function fixture({blockedStorage=false,withProfile=true,autoReady=true,aut
     return ()=>Object.defineProperty(window.Element.prototype,'innerHTML',descriptor);
   };
   const setPolicy=async level=>{const gameId=location.hash.slice(1);remote.setPolicy(gameId,level);await click('home');await click('open',`[data-game="${gameId}"]`);};
-  return {document,window,click,advance,values,location,register,slowRendering,setPolicy};
+  return {document,window,click,advance,flush,values,location,register,slowRendering,setPolicy};
 }
 
 const trialMs=ui=>Number(ui.document.querySelector('.play-panel')?.dataset.intervalMs)||1000;
@@ -209,6 +209,26 @@ test('interface: pause, restart and visibility change keep the session responsiv
   assert.ok(ui.document.querySelector('#modal').open);
   Object.defineProperty(ui.document,'hidden',{configurable:true,value:false});
   await ui.click('restart');assert.equal(ui.document.querySelector('#position').textContent,'۱ از ۵');
+});
+test('interface: a late quota resume cannot close a restart launch or revive the old game',async()=>{
+ const ui=await fixture({autoReady:false});await ui.click('open','[data-game="traffic"]');await ui.click('practice');await ui.click('begin-game');await ui.advance(3000);
+ const originalNow=Date.now,originalFetch=globalThis.fetch;Date.now=()=>originalNow()+13000;await ui.advance(0);assert.ok(ui.document.querySelector('#modal').open);
+ let releaseResume,resumeReceived,releaseLaunch,holdLaunch=false;
+ const heldResume=new Promise(resolve=>{releaseResume=resolve;}),serverResume=new Promise(resolve=>{resumeReceived=resolve;}),heldLaunch=new Promise(resolve=>{releaseLaunch=resolve;});
+ globalThis.fetch=async(url,options={})=>{
+  const path=new URL(url,'http://localhost').pathname,body=typeof options.body==='string'?JSON.parse(options.body):options.body||{};
+  if(path.startsWith('/api/play-quota/runs/')&&body.action==='resume'){const response=await originalFetch(url,options);resumeReceived();await heldResume;return response;}
+  if(holdLaunch&&path==='/api/play-quota')await heldLaunch;
+  return originalFetch(url,options);
+ };
+ try{
+  await ui.click('resume');await serverResume;const position=ui.document.querySelector('#position').textContent;
+  holdLaunch=true;await ui.click('restart');releaseResume();await ui.flush();
+  assert.ok(ui.document.querySelector('#modal').open);await ui.advance(1000);assert.equal(ui.document.querySelector('#position').textContent,position);
+  holdLaunch=false;releaseLaunch();for(let i=0;i<5;i++)await ui.flush();assert.ok(ui.document.querySelector('.game-preparation'));
+ }finally{
+  releaseResume?.();holdLaunch=false;releaseLaunch?.();await ui.flush();globalThis.fetch=originalFetch;Date.now=originalNow;
+ }
 });
 test('interface: denied localStorage does not interrupt a full game',async()=>{
   const ui=await fixture({blockedStorage:true});await ui.click('open','[data-game="ark"]');await ui.click('practice');await finishAdventure(ui,'ark',true,'easy');

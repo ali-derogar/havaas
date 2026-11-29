@@ -68,8 +68,16 @@ test('active play pauses offline and finishes after the admin closes the allowan
   const paused=(await quota(page)).usedMs;
   await advance(page,2000);
   expect((await quota(page)).usedMs).toBe(paused);
+  let blockActive=true;
+  const gate=async route=>{if(blockActive&&route.request().postDataJSON()?.active===true)return route.abort('failed');return route.continue();};
+  await page.route('**/api/play-quota/runs/*',gate);
+  const frozenPosition=await page.locator('#position').textContent();
+  await action(page,'resume').click();await expect(page.locator('#modal')).toBeVisible();await advance(page,2000);
+  await expect(page.locator('#position')).toHaveText(frozenPosition);expect((await quota(page)).usedMs).toBe(paused);
+  blockActive=false;
   await action(page,'resume').click();
   await expect(page.locator('#modal')).toBeHidden();
+  await page.unroute('**/api/play-quota/runs/*',gate);
   await context.setOffline(true);
   await expect(page.locator('#play-quota-pause')).toContainText('اتصال به سرور',{timeout:16000});
   const position=await page.locator('#position').textContent();

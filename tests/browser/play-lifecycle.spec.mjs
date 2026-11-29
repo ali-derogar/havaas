@@ -34,6 +34,12 @@ test('rotating during the countdown freezes the remaining preparation time until
  await expect(page.locator('.stimulus-shell')).toBeVisible();await expect(page.locator('#position')).toHaveText('۱ از ۱۵۰');await expect(page.locator('#time')).toHaveText('۰۰:۰۰');
 });
 
+test('a delayed animation frame advances every elapsed trial and gives the new display a full response window',async({page})=>{
+ await start(page);const interval=await trialMs(page);await advance(page,interval*2+500);
+ await expect(page.locator('#position')).toHaveText('۳ از ۱۵۰');await expect(action(page,'respond')).toBeEnabled();
+ await advance(page,interval-1);await expect(page.locator('#position')).toHaveText('۳ از ۱۵۰');await advance(page,1);await expect(page.locator('#position')).toHaveText('۴ از ۱۵۰');
+});
+
 test('holding Enter records one response and cannot answer the next trial through keyboard repeat',async({page})=>{
  await start(page);await advance(page,100);await action(page,'respond').focus();await page.keyboard.down('Enter');await expect(action(page,'respond')).toBeDisabled();
  await advance(page,(await trialMs(page))-100);await expect(action(page,'respond')).toBeEnabled();await expect(action(page,'respond')).toBeFocused();
@@ -72,9 +78,9 @@ test('compact main preparation stays silent; automatic rule notices freeze on ro
  }
  await page.screenshot({path:'.local/verification/change-request-rule-notice.png',animations:'disabled'});
  const active=await page.locator('#time').textContent();await page.keyboard.press('Space');await advance(page,1000);await expect(page.locator('#transition-seconds')).toHaveText('۲');
- await page.evaluate(()=>dispatchEvent(new Event('orientationchange')));await expect(page.locator('#modal')).toBeVisible();await advance(page,60000);await expect(page.locator('#transition-seconds')).toHaveText('۲');await action(page,'resume').click();
+ await page.evaluate(()=>dispatchEvent(new Event('orientationchange')));await expect(page.locator('#modal')).toBeVisible();await advance(page,60000);await expect(page.locator('#transition-seconds')).toHaveText('۲');await action(page,'resume').click();await expect(page.locator('#modal')).toBeHidden();
  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});await expect(page.locator('#modal')).toBeVisible();await advance(page,60000);
- await page.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,value:false}));await action(page,'resume').click();await advance(page,1999);await expect(page.locator('.automatic-rule-notice')).toBeVisible();await advance(page,1);
+ await page.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,value:false}));await action(page,'resume').click();await expect(page.locator('#modal')).toBeHidden();await advance(page,1999);await expect(page.locator('.automatic-rule-notice')).toBeVisible();await advance(page,1);
  await expect(page.locator('.studio-stage')).toHaveAttribute('data-rule-phase','1');await expect(page.locator('#time')).toHaveText(active);await expect(page.locator('.stimulus-shell')).toBeVisible();expect(await page.evaluate(()=>window.guideStarts.length)).toBe(spoken);
 });
 
