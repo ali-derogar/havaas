@@ -34,9 +34,13 @@ async function instrument(page){await page.addInitScript(()=>{
 test('one automatic guide per visit; manual speech freezes custom gameplay and reopening permits one new guide',async({page})=>{
  await configure(path(),{visibleMs:1500,intervalMs:2500});await instrument(page);await page.setViewportSize({width:390,height:844});await login(page);
  await page.locator('[data-action=open][data-game=traffic]').first().click();await expect(page.locator('#lesson-box')).toBeVisible();expect(await page.evaluate(()=>window.spoken.length)).toBe(1);
+ const selectedLevel=page.locator('.level-button[aria-pressed="true"]');
+ await expect(selectedLevel).toHaveAttribute('data-level','hard');
  await page.locator('[data-action=traffic-mode][data-mode=signs]').click();
  await expect(page.locator('[data-action=traffic-mode][data-mode=signs]')).toHaveAttribute('aria-pressed','true');expect(await page.evaluate(()=>window.spoken.length)).toBe(1);
+ await expect(selectedLevel).toHaveAttribute('data-level','easy');
  await page.locator('[data-action=traffic-mode][data-mode=circles]').click();await expect(page.locator('[data-action=traffic-mode][data-mode=circles]')).toHaveAttribute('aria-pressed','true');
+ await expect(selectedLevel).toHaveAttribute('data-level','hard');
  await action(page,'main-game').click();await expect(page.locator('.game-preparation')).toBeVisible();expect(await page.evaluate(()=>window.spoken.length)).toBe(1);await action(page,'begin-game').click();await advance(page,3000);await waitForPlay(page);
  await expect(page.locator('.play-panel')).toHaveAttribute('data-visible-ms','1500');await expect(page.locator('.play-panel')).toHaveAttribute('data-interval-ms','2500');await advance(page,1499);await expect(page.locator('.stimulus-shell')).toBeVisible();await advance(page,1);await expect(page.locator('.stimulus-shell')).toBeHidden();await expect(action(page,'respond')).toBeEnabled();
  await page.locator('.play-heading-actions [data-action=listen-guide]').click();await expect(page.locator('#modal')).toBeVisible();expect(await page.evaluate(()=>window.spoken.length)).toBe(2);const frozen=await page.locator('#time').textContent(),position=await page.locator('#position').textContent();await advance(page,60000);await expect(page.locator('#time')).toHaveText(frozen);await expect(page.locator('#position')).toHaveText(position);

@@ -42,7 +42,7 @@ import { preparationView, countdownView, reviewView, transitionView, stroopStage
 import { GAMES, GAME_MAP, GAME_PROTOCOLS, LEVELS, THEMES, HUNT_SETTINGS, reactionTiming, RULE_NOTICE_MS, EXPERIENCE_VERSION } from './config.js';
 import { FACTORIES } from './games/index.js';
 import { searchVariant } from './games/search.js';
-import { assessmentSteps, nextAssessmentGame } from './core/assessment.js';
+import { nextAssessmentGame } from './core/assessment.js';
 import { createLesson } from './lessons.js';
 import { STROOP_RULES,stroopRules } from './games/stroop.js';
 import { readProgress, writeProgress } from './core/storage.js';
@@ -217,8 +217,8 @@ async function assessment() {
   engine=null;guideState=null;route='assessment';if(modal.open)modal.close();setHash('#assessment');
   document.title=uiText('ارزیابی اولیه — حواس');page(assessmentView(clients),'content-main assessment-main');
 }
-function standardOptions(level='easy') {
-  selectedLevel=level;selectedTheme='star';selectedMaterial='shapes';selectedHuntMode='standard';selectedLayout='grid';selectedSearchMode='single';selectedTrafficMode='circles';
+function standardOptions() {
+  selectedTheme='star';selectedMaterial='shapes';selectedHuntMode='standard';selectedLayout='grid';selectedSearchMode='single';selectedTrafficMode='circles';
 }
 function beginAssessment(id) {
   if(!activeProfile(clients)||!Object.hasOwn(GAME_MAP,id))return assessment();
@@ -226,8 +226,7 @@ function beginAssessment(id) {
 }
 function trainFromAssessment(id) {
   if(!Object.hasOwn(GAME_MAP,id))return;
-  const step=assessmentSteps(clients).find(step=>step.game.id===id);
-  guideState=null;standardOptions(step?.recommendation?.level || 'easy');return detail(id);
+  guideState=null;standardOptions();return detail(id);
 }
 function taskOptions(game) {
   if (game.id==='hunt') return lt`<fieldset class="theme-selector"><legend>تمرین کدام نوع توجه؟</legend><div class="theme-options">${[['standard',uiText('یک هدف · توجه پایدار')],['divided',uiText('دو هدف · توجه تقسیم‌شده')]].map(([mode,label])=>`<button class="theme-button hunt-mode ${selectedHuntMode===mode?'selected':''}" data-action="hunt-mode" data-mode="${mode}" aria-pressed="${selectedHuntMode===mode}">${label}</button>`).join('')}</div><p class="option-hint">در حالت دوهدفه، به هر کدام از دو نمونه پاسخ بده؛ مجموع هدف‌ها همچنان ۳۰ تاست.</p></fieldset>`;
@@ -287,7 +286,7 @@ function renderDetail(id, updateHash = true) {
   engine = null; route = 'detail'; selectedGame = id; if (modal.open) modal.close(); if (updateHash) setHash(`#${id}`);
   if (guideState && (guideState.gameId!==id || guideState.profileId!==clients.activeId)) guideState = null;
   const policy=clients.difficulties.find(d=>d.gameId===id&&d.variant===currentVariant()&&d.protocolVersion===GAME_PROTOCOLS[id]);
-  if(!guideState&&policy)selectedLevel=policy.level;
+  selectedLevel=guideState?'easy':policy?.level??'easy';
   lessonState = {steps:createLesson(id,{level:selectedLevel,material:selectedMaterial,theme:selectedTheme,trafficMode:selectedTrafficMode,targetCount:id==='search'?(selectedSearchMode==='dual'?2:1):(selectedHuntMode==='divided'?2:1)}),index:0,answered:false};
   const game = gameCopy(GAME_MAP[id]); document.title = lt`${game.title} — حواس`;
   page(lt`<div class="breadcrumb"><button data-action="home">بازی‌ها</button>${icon('chevron')}<span>${game.title}</span></div>${guideState?lt`<div class="guided-banner"><b>ارزیابی اولیه · ${fa(GAMES.findIndex(game=>game.id===id)+1)} از ۷</b><span>این بخش شامل پنج تمرین در سطح آسان است.</span><button class="text-button" data-action="assessment">دیدن مسیر ارزیابی ←</button></div>`:""}<section class="intro-layout"><div class="intro-copy"><div class="eyebrow">${icon('spark')} ${game.skill}</div><h1>${game.title}</h1><details class="companion-guide intro-companion"><summary>راهنمای همراه</summary><p class="intro-description">${game.description}</p><ol class="rules">${game.rules.map((rule,i) => `<li><span>${fa(i+1)}</span><p>${rule}</p></li>`).join('')}</ol></details>${lessonState.steps.length?lt`<section class="lesson-box" id="lesson-box" aria-label="نمونهٔ آموزشی تعاملی">${lessonContent()}</section>`:""}<fieldset class="level-selector"><legend>سطح تمرین تعیین‌شده${policy?.trainingProfile?` · ${esc(policy.trainingProfile.name)}`:''}</legend><div class="levels">${Object.entries(LEVELS).map(([id,level],i) => `<button class="level-button ${selectedLevel === id ? 'selected' : ''}" data-action="level" data-level="${id}" aria-pressed="${selectedLevel === id}" ${guideState||currentUser?.role!=='admin'?"disabled":""}><span class="level-bars" aria-hidden="true">${[0,1,2].map(j=>`<i class="${j<=i?'lit':''}"></i>`).join('')}</span><b>${level.label}</b><small>${level.caption}</small></button>`).join('')}</div></fieldset>${id === 'hunt' ? lt`<fieldset class="theme-selector"><legend>با چی بازی کنیم؟</legend><div class="theme-options">${Object.entries(THEMES).map(([key,label]) => `<button class="theme-button ${key===selectedTheme?'selected':''}" data-action="theme" data-theme="${key}" aria-pressed="${key===selectedTheme}">${label}</button>`).join('')}</div></fieldset>` : ''}${taskOptions(game)}${assessmentInfo()}${currentUser?.role==='admin'&&activeProfile(clients)?lt`<div class="difficulty-policy"><span>روش سطح: ${policy?.mode==='fixed'?uiText('ثابت؛ انتخاب سطح، تنظیم ادمین را ثابت می‌کند.'):uiText('تطبیقی؛ سطح جلسهٔ بعد از عملکرد تعیین می‌شود.')}</span><button class="text-button" data-action="adaptive-level">فعال‌کردن سطح تطبیقی</button></div>`:''}<div class="start-row"><button class="button primary" data-action="practice">بریم تمرین کنیم ${icon('arrow')}</button>${!guideState && latestBaseline(clients,id,currentVariant()) ? uiText('<button class="button primary" data-action="main-game">بازی اصلی ←</button>') : uiText('<span>۵ تمرین؛ ارزیابی جدا از امتیاز اصلی</span>')}</div></div><aside class="intro-art" style="--card-color:${game.color}"><div class="intro-art-bubble">${gameArtwork(id,{theme:selectedTheme})}</div><div class="intro-art-note">${icon('target')} <span>یک قانون ساده، یک چالش جذاب</span></div><div class="session-summary" id="session-summary">${levelSummary(game)}</div></aside></section>`, 'content-main');
@@ -315,7 +314,7 @@ async function start(practice, forceBaseline = false, repeatOptions = null) {
   sessionIsBaseline = !repeatOptions && practice && (forceBaseline || !latestBaseline(clients, selectedGame, currentVariant()));
   if(practice&&!sessionIsBaseline&&!repeatOptions){
     const policy=clients.difficulties.find(d=>d.gameId===selectedGame&&d.variant===currentVariant()&&d.protocolVersion===GAME_PROTOCOLS[selectedGame]);
-    if(policy)selectedLevel=policy.level;
+    selectedLevel=policy?.level??'easy';
   }
   const options={...(repeatOptions||gameOptions()),locale:getLocale()};
   if(repeatOptions){selectedGame=options.gameId;selectedLevel=options.level;}
@@ -330,8 +329,9 @@ async function start(practice, forceBaseline = false, repeatOptions = null) {
     const run=(!practice||sessionIsBaseline)?await request(`/children/${clients.activeId}/sessions`,{method:'POST',body:{...options,clientPlayQuotaVersion:1,kind:sessionIsBaseline?'baseline':'training'}}):null;
     if(!run&&!repeatOptions){
       const key=timingIdentity({...options,variant:currentVariant()}),data=await request(`${timingPath(clients.activeId)}?${new URLSearchParams(key)}`);
-      if(data.effectiveLevel)options.level=selectedLevel=data.effectiveLevel;
-      options.timing={...data.levels.find(row=>row.level===selectedLevel).timing};if(data.trainingProfile)options.trainingProfile=data.trainingProfile;else delete options.trainingProfile;
+      if(launchAttempt!==attempt)return;
+      options.level=data.effectiveLevel??options.level;
+      options.timing={...data.levels.find(row=>row.level===options.level).timing};if(data.trainingProfile)options.trainingProfile=data.trainingProfile;else delete options.trainingProfile;
     }
     if(!run&&!repeatOptions)options.seed=globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
     const world=await preloadWorld(run?.settings||options);
@@ -349,6 +349,7 @@ async function start(practice, forceBaseline = false, repeatOptions = null) {
   }
   finally {if(launchAttempt===attempt){launchAttempt=null;starting=false;document.querySelectorAll('[data-action="practice"],[data-action="repeat-practice"],[data-action="main-game"],[data-action="replay"]').forEach(button=>button.disabled=false);}}
   if(remoteRun){selectedLevel=remoteRun.settings.level;selectedGame=remoteRun.settings.gameId;sessionBestScore=remoteRun.bestScore??null;}
+  else selectedLevel=options.level;
   if (modal.open) modal.close();
   sessionRecordId=null;completedRecord=null;
   route = 'play'; playPhase='ready'; preparationClock=null;

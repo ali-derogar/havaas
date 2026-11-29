@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { playSession } from '../tests/helpers/play-session.mjs';
+import { EXPERIENCE_VERSION } from '../src/config.js';
 const project=`havaas-smoke-${process.pid}`,env={...process.env,POSTGRES_PASSWORD:randomBytes(24).toString('hex'),SESSION_SECRET:randomBytes(48).toString('hex'),APP_PORT:'4184',APP_ORIGIN:'http://127.0.0.1:4184',APP_BIND:'127.0.0.1'};
 const args=['compose','-p',project,'-f','compose.yaml'];
 function docker(tail,{input,quiet=false}={}){return new Promise((resolve,reject)=>{const child=spawn('docker',[...args,...tail],{env,stdio:['pipe','pipe','pipe']});const out=[],err=[];child.stdout.on('data',c=>out.push(c));child.stderr.on('data',c=>err.push(c));child.on('exit',code=>code===0?resolve(Buffer.concat(out)):reject(Error(`Docker command failed: ${Buffer.concat(err).toString()}`)));if(input)child.stdin.end(input);else child.stdin.end();});}
@@ -17,7 +18,9 @@ try{
  const overview=await api('/admin/dashboard?days=7');assert.equal(overview.totals.users,0);
  const invitation=await api('/registration-links',{method:'POST',body:{label:'دعوت آزمون Docker'}});
  await api('/public/registration/complete',{method:'POST',body:{token:invitation.url.split('/').at(-1),username:'smoke-user',password,profile:{firstName:'مراجع',lastName:'آزمون Docker',birthDate:'2016-01-01',grade:'پایهٔ ۳',school:'امید'}}});const id=(await api('/bootstrap')).profiles[0].id;
- const run=await api(`/children/${id}/sessions`,{method:'POST',body:{gameId:'traffic',kind:'baseline'}});await api(`/children/${id}/sessions/${run.id}/complete`,{method:'POST',body:{result:playSession(run)}});
+ const run=await api(`/children/${id}/sessions`,{method:'POST',body:{gameId:'traffic',kind:'baseline',clientExperienceVersion:EXPERIENCE_VERSION,clientPlayQuotaVersion:1}});
+ await api(`/play-quota/runs/${randomUUID()}`,{method:'POST',body:{action:'start',sequence:1,sessionId:run.id}});
+ await api(`/children/${id}/sessions/${run.id}/complete`,{method:'POST',body:{result:playSession(run)}});
  await docker(['restart','db','app']);
  let ready=false;for(let attempt=0;attempt<40;attempt++){try{if((await fetch('http://127.0.0.1:4184/health')).ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,500));}assert.ok(ready,'containers did not recover');assert.equal((await api(`/children/${id}/sessions`)).records[0].id,run.id);
  const backup=await docker(['exec','-T','db','pg_dump','-U','havaas','-d','havaas','-Fc','--no-owner']);assert.ok(backup.length>1000);

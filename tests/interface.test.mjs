@@ -100,6 +100,23 @@ const initialBaselines=count=>GAMES.slice(0,count).map(game=>({
   result:playSession({kind:'baseline',settings:{...normalizeSettings({gameId:game.id}),level:'easy',seed:42}}),
 }));
 
+test('interface: an unassigned game and variant use the default difficulty',async()=>{
+  const ui=await fixture({autoReady:false});
+  const data=JSON.parse(ui.values.get(CLIENTS_KEY));
+  data.difficulties=[{gameId:'traffic',variant:'standard',protocolVersion:normalizeSettings({gameId:'traffic'}).protocolVersion,mode:'fixed',level:'hard'}];
+  ui.values.set(CLIENTS_KEY,JSON.stringify(data));
+  const selected=()=>ui.document.querySelector('.level-button[aria-pressed="true"]').dataset.level;
+  await ui.click('open','[data-game="traffic"]');
+  assert.equal(selected(),'hard');
+  await ui.click('traffic-mode','[data-mode="signs"]');
+  assert.equal(selected(),'easy');
+  await ui.click('traffic-mode','[data-mode="circles"]');
+  assert.equal(selected(),'hard');
+  await ui.click('home');
+  await ui.click('open','[data-game="nback"]');
+  assert.equal(selected(),'easy');
+});
+
 for(const game of GAMES)test(`interface: ${game.id} suggests a free repeat at the completed level without blocking the main game`,async()=>{
   const ui=await fixture();await ui.click('open',`[data-game="${game.id}"]`);await ui.setPolicy('hard');await ui.click('practice');
   await finishWeakPractice(ui,game);

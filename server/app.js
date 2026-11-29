@@ -158,7 +158,8 @@ export function createApp({pool,secret=process.env.SESSION_SECRET,production=pro
   app.post('/api/children/:id/sessions/:sessionId/complete',async(req,res)=>{
     await childAccess(pool,req.user,req.params.id);uuid(req.params.sessionId);
     const row=await transaction(pool,async db=>{
-      const run=(await db.query('SELECT * FROM game_sessions WHERE id=$1 AND child_id=$2 FOR UPDATE',[req.params.sessionId,req.params.id])).rows[0];check(run&&run.actor_id===req.user.id,uiText('جلسهٔ متعلق به این حساب پیدا نشد.'),404);
+      // Quota admission needs a key-share lock when it attaches to this session.
+      const run=(await db.query('SELECT * FROM game_sessions WHERE id=$1 AND child_id=$2 FOR NO KEY UPDATE',[req.params.sessionId,req.params.id])).rows[0];check(run&&run.actor_id===req.user.id,uiText('جلسهٔ متعلق به این حساب پیدا نشد.'),404);
       if(run.result)return run;
       const result=canonicalResult(run,req.body.result),s=run.settings;
       await playQuota.complete(db,req.user,run);

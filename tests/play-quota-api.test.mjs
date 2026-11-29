@@ -87,8 +87,24 @@ test('quota starts on admission, accounts for active time once and lets an admit
  assert.equal((await own()).usedMs,64000);
  assert.equal((await own()).remainingMs,0);
  assert.equal((await player.call(sessionPath,'POST',{...options,clientPlayQuotaVersion:1})).data.code,'PLAY_QUOTA_EXHAUSTED');
- assert.equal((await player.call(completion,'POST',result)).status,200);
- assert.equal((await secondDevice.call(completion,'POST',result)).status,200);
+ const lock=await db.pool.connect();
+ let timeout,completionRequests;
+ try{
+  await lock.query('BEGIN');
+  // A quota admission takes this lock through its game_session_id foreign key.
+  await lock.query('SELECT id FROM game_sessions WHERE id=$1 FOR KEY SHARE',[prepared.data.id]);
+  completionRequests=Promise.all([player,secondDevice].map(client=>client.call(completion,'POST',result)));
+  const completed=await Promise.race([
+   completionRequests,
+   new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('Completion waited for the admission key lock')),4000);}),
+  ]);
+  assert.deepEqual(completed.map(reply=>reply.status),[200,200]);
+  assert.deepEqual(completed[0].data.record,completed[1].data.record);
+ }finally{
+  clearTimeout(timeout);
+  try{await lock.query('ROLLBACK');}finally{lock.release();}
+  await completionRequests?.catch(()=>{});
+ }
  assert.equal((await send(path,'finish',21)).status,200);
  assert.equal((await send(runPath(),'start',1)).data.code,'PLAY_QUOTA_EXHAUSTED');
  assert.equal((await own(other)).remainingMs,1200000);
