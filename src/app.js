@@ -66,7 +66,7 @@ const clients = {version:1,activeId:null,profiles:[],records:[],difficulties:[]}
 const api=new ApiClient();
 const formTracker=createFormTracker();
 const navigationGuard=createNavigationGuard({document,tracker:formTracker,identity:()=>`${currentUser?.id||'guest'}:${clients.activeId||''}`,prepareDraft:(form,values)=>{if(form.id==='admin-difficulty-form'){form.elements.gameId.value=values.gameId;syncPolicyControls();}},onSaveError:showError});
-let currentUser=null,members=[],inviteToken=null,inviteInfo=null,remoteRun=null,pendingSave=null,starting=false,launchAttempt=null,previewImport=null,importAttempt=null;
+let currentUser=null,members=[],inviteToken=null,inviteInfo=null,remoteRun=null,pendingSave=null,launchAttempt=null,previewImport=null,importAttempt=null;
 let inspectedUserId=null,publicReportData=null,viewVersion=0;
 let dashboardDays=30,userTab='overview',registrationToken=null,createContext={};
 let pendingAdminRefresh=null,pendingPanelRefresh=null;
@@ -110,7 +110,7 @@ function page(content, className = '') {
   guidance.stop();
   if(!['detail','play','result'].includes(route))guidanceVisit=null;
   viewVersion++;
-  if(launchAttempt){launchAttempt=null;starting=false;}
+  endLaunch();
   cancelAnimationFrame(frame);
   document.body.dataset.screen=route;reactionPointerInput=false;
   if(['detail','play','result'].includes(route)&&GAME_MAP[selectedGame])document.body.dataset.game=selectedGame;
@@ -151,8 +151,13 @@ async function request(path,options){
   if(stale())throw new ApiError(uiText('پاسخ متعلق به حساب قبلی است.'),0,'STALE_RESPONSE');throw failure;
  }
 }
+function endLaunch(attempt=launchAttempt){
+ if(!attempt||launchAttempt!==attempt)return;
+ launchAttempt=null;
+ attempt.buttons.forEach(button=>button.disabled=false);
+}
 // A response may render only into the account and navigation that requested it.
-function beginView(){if(launchAttempt){launchAttempt=null;starting=false;}return {version:++viewVersion,userId:currentUser?.id,role:currentUser?.role};}
+function beginView(){endLaunch();return {version:++viewVersion,userId:currentUser?.id,role:currentUser?.role};}
 const currentView=view=>view.version===viewVersion&&view.userId===currentUser?.id&&view.role===currentUser?.role;
 async function viewRequest(view,path,options){try{const data=await request(path,options);return currentView(view)?data:null;}catch(error){if(currentView(view))throw error;return null;}}
 const historyNavigation=createHistoryNavigation({window,history,location,needsConfirmation:()=>Boolean(pendingSave)||navigationGuard.hasChanges(),confirm:()=>{if(pendingSave){notify(uiText('نتیجه هنوز در سرور ثبت نشده است.'));return false;}return navigationGuard.allow(submitForm);},navigate:()=>navigate(),onError:showError});
@@ -302,7 +307,7 @@ function levelSummary(game) {
 }
 
 async function start(practice, forceBaseline = false, repeatOptions = null) {
-  if(starting)return;
+  if(launchAttempt)return;
   if(!currentUser)return showLogin();
   if (!activeProfile(clients)) { pendingStart = { practice, forceBaseline }; return profiles(); }
   // Starting takes precedence over an older, still-loading guide for this game.
@@ -318,7 +323,11 @@ async function start(practice, forceBaseline = false, repeatOptions = null) {
   }
   const options={...(repeatOptions||gameOptions()),locale:getLocale()};
   if(repeatOptions){selectedGame=options.gameId;selectedLevel=options.level;}
-  const attempt={};launchAttempt=attempt;starting=true;notify(uiText('در حال آماده‌سازی بازی…'));document.querySelectorAll('[data-action="practice"],[data-action="repeat-practice"],[data-action="main-game"],[data-action="replay"]').forEach(button=>button.disabled=true);
+  const buttons=[...document.querySelectorAll('[data-action="practice"],[data-action="repeat-practice"],[data-action="main-game"],[data-action="replay"],[data-action="baseline"],[data-action="restart"]')].filter(button=>!button.disabled);
+  const attempt={buttons};
+  launchAttempt=attempt;
+  buttons.forEach(button=>button.disabled=true);
+  notify(uiText('در حال آماده‌سازی بازی…'));
   let quota;
   try {
     if(currentUser.role==='user'){
@@ -327,6 +336,7 @@ async function start(practice, forceBaseline = false, repeatOptions = null) {
       if(!quota.remainingMs)throw Object.assign(new ApiError(exhaustedMessage(quota),409,'PLAY_QUOTA_EXHAUSTED'),{details:{quota}});
     }
     const run=(!practice||sessionIsBaseline)?await request(`/children/${clients.activeId}/sessions`,{method:'POST',body:{...options,clientPlayQuotaVersion:1,kind:sessionIsBaseline?'baseline':'training'}}):null;
+    if(launchAttempt!==attempt)return;
     if(!run&&!repeatOptions){
       const key=timingIdentity({...options,variant:currentVariant()}),data=await request(`${timingPath(clients.activeId)}?${new URLSearchParams(key)}`);
       if(launchAttempt!==attempt)return;
@@ -347,7 +357,7 @@ async function start(practice, forceBaseline = false, repeatOptions = null) {
     if(route==='detail'&&error.status!==401&&error.code!=='PASSWORD_CHANGE_REQUIRED')renderDetail(selectedGame,false);
     throw error;
   }
-  finally {if(launchAttempt===attempt){launchAttempt=null;starting=false;document.querySelectorAll('[data-action="practice"],[data-action="repeat-practice"],[data-action="main-game"],[data-action="replay"]').forEach(button=>button.disabled=false);}}
+  finally {endLaunch(attempt);}
   if(remoteRun){selectedLevel=remoteRun.settings.level;selectedGame=remoteRun.settings.gameId;sessionBestScore=remoteRun.bestScore??null;}
   else selectedLevel=options.level;
   if (modal.open) modal.close();
@@ -1023,7 +1033,7 @@ async function handleAction(event) {
   if(action==='revoke-registration'){const view={version:viewVersion,userId:currentUser.id,role:currentUser.role};await viewRequest(view,`/registration-links/${button.dataset.id}`,{method:'DELETE'});if(currentView(view))return adminInvitations();return;}
   if(action==='user-tab'){activateUserTab(button.dataset.tab);return loadUserTab();}
   if(fromReactionPointer&&['respond','stimulus-response'].includes(action)){event.preventDefault();return;}
-  if(starting&&!['sound','about'].includes(action))return;
+  if(launchAttempt&&!['sound','about'].includes(action))return;
   if(route==='play'&&['account','profiles','dashboard','home','assessment','open'].includes(action)){engine?.clock.pause();syncPlayQuota();}
   if(pendingSave&&!['retry-save','reauth','sound','close-modal','about'].includes(action)){notify(uiText('ابتدا ثبت نتیجهٔ این جلسه را کامل کنید.'));return;}
   if(action==='admin')return adminPanel();
@@ -1182,7 +1192,7 @@ function clearPrivateData(){
  pendingLocale=null;localeChangeAttempt=null;
  navigationGuard.clear();completedRecord=null;delete clients.panelSummary;delete clients.reportPage;delete clients.selectorProfiles;delete clients.trainingProfiles;delete clients.gameTimings;unresolvedProfiles=[];
  members=[];inspectedUserId=null;publicReportData=null;previewImport=null;importAttempt=null;remoteRun=null;pendingAdminRefresh=null;pendingPanelRefresh=null;
- pendingStart=null;guideState=null;lessonState=null;editingProfile=null;sessionRecordId=null;sessionOptions=null;repeatingPractice=false;engine=null;launchAttempt=null;starting=false;userTab='overview';
+ pendingStart=null;guideState=null;lessonState=null;editingProfile=null;sessionRecordId=null;sessionOptions=null;repeatingPractice=false;engine=null;endLaunch();userTab='overview';
  Object.assign(clients,{activeId:null,profiles:[],records:[],difficulties:[]});Object.assign(reportState,{tab:'admin',game:'',level:'',variant:'',kind:'training',recordId:null});
 }
 function connectionError(error){
@@ -1579,5 +1589,5 @@ async function commitLegacy(){
   const data=await viewRequest(view,'/imports/commit',{method:'POST',body:{previewId:preview.id,mapping,requireUser:true}});if(!currentView(view)||preview!==previewImport)return;previewImport=null;document.querySelector('#import-preview').innerHTML=lt`<p class="status-message">${fa(data.importedRecords)} نتیجه منتقل شد.</p>`;try{if(!await refreshClients(view))return;await account();if(route==='account')notify(lt`${fa(data.importedRecords)} نتیجه منتقل شد.`);}catch(error){refreshFailure(error);}
 }
 window.addEventListener('beforeunload',event=>{if(pendingSave||navigationGuard.hasChanges()){event.preventDefault();event.returnValue='';}});
-const pwa=setupPwa({formTracker,canUpdate:()=>route!=='play'&&!pendingSave&&!starting&&!navigationGuard.hasChanges()});
+const pwa=setupPwa({formTracker,canUpdate:()=>route!=='play'&&!pendingSave&&!launchAttempt&&!navigationGuard.hasChanges()});
 await initialize();

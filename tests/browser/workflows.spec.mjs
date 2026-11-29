@@ -202,6 +202,26 @@ test('leaving while a session is starting cancels late success and failure witho
  }
 });
 
+test('failed history navigation restores the game start button while the old request is pending',async({page})=>{
+ await login(page);await click(page,'open','[data-game="traffic"]');
+ const practice=page.locator('[data-action=practice]');
+ const quotaRequested=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/play-quota');
+ const {promise:hold,resolve:release}=Promise.withResolvers();
+ await page.route('**/api/play-quota',async route=>{await hold;await route.continue();});
+ await page.route('**/api/bootstrap*',route=>route.abort('failed'),{times:1});
+ try{
+  await practice.click();await quotaRequested;
+  await expect(practice).toBeDisabled();
+  await page.evaluate(()=>{location.hash='#account';});
+  await expect(page.locator('#app-status')).toContainText('اتصال به مرکز برقرار نشد');
+  await expect(practice).toBeEnabled();
+  const oldResponse=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/play-quota');
+  release();await oldResponse;
+  await practice.click();
+  await expect(page.locator('.game-preparation')).toBeVisible();
+ }finally{release();await page.unrouteAll({behavior:'wait'});}
+});
+
 for(const delayed of ['user','bootstrap'])test(`an old admin ${delayed} response cannot render clinical data after switching to the client in the same tab`,async({page})=>{
  await login(page,'admin');await click(page,'admin-users');let release,ready,intercepted=false;const gate=new Promise(resolve=>release=resolve),fetched=new Promise(resolve=>ready=resolve);
  await page.locator('#user-filter-form [name=search]').fill(seed.users.user.username);const listed=page.waitForResponse(r=>r.url().includes('/api/users?')&&r.status()===200);await page.locator('#user-filter-form button[type=submit]').click();await listed;await expect(page.locator(`[data-action=inspect-user][data-user="${seed.users.user.id}"]`)).toBeVisible();

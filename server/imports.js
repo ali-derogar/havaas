@@ -89,7 +89,10 @@ export function registerImports(app,pool,{role,childAccess}){
         const added=await db.query('INSERT INTO game_sessions(id,child_id,actor_id,kind,settings,difficulty_revision,result,started_at,finished_at,legacy_id,import_key) VALUES($1,$2,$3,$4,$5,0,$6,$7,$7,$8,$9) ON CONFLICT DO NOTHING',[randomUUID(),id,req.user.id,r.kind,settings,result,new Date(result.finishedAt).toISOString(),r.id,digest(`${r.profileId}:${r.id}`)]);importedRecords+=added.rowCount;
       }
       for(const id of new Set(targets.values())){
-        const baselines=(await db.query("SELECT DISTINCT ON (result->>'gameId',COALESCE(result->>'variant','standard'),result->>'protocolVersion') result FROM game_sessions WHERE child_id=$1 AND kind='baseline' AND result IS NOT NULL ORDER BY result->>'gameId',COALESCE(result->>'variant','standard'),result->>'protocolVersion',finished_at DESC,id DESC",[id])).rows;
+        const baselines=(await db.query(`SELECT DISTINCT ON (game,variant,protocol) result FROM (
+          SELECT result,finished_at,id,result->>'gameId' AS game,COALESCE(NULLIF(result->>'variant',''),'standard') AS variant,result->>'protocolVersion' AS protocol
+          FROM game_sessions WHERE child_id=$1 AND kind='baseline' AND result IS NOT NULL
+        ) AS assessments ORDER BY game,variant,protocol,finished_at DESC,id DESC`,[id])).rows;
         for(const {result} of baselines)if(result.protocolVersion===GAME_PROTOCOLS[result.gameId])await db.query('INSERT INTO difficulty(child_id,game_id,variant,protocol,level) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',[id,result.gameId,result.variant||'standard',result.protocolVersion,recommendLevel(result).level]);
       }
       await db.query("INSERT INTO audit_events(actor_id,action,changed_fields,metadata) VALUES($1,'imports.completed','[]',$2)",[req.user.id,{createdProfiles,importedRecords}]);

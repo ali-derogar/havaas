@@ -301,12 +301,28 @@ apiTest('server: invalid Unicode and malformed timestamps are reported in previe
  assert.deepEqual((await db.pool.query('SELECT profile FROM children WHERE id=$1',[seed.children[0].id])).rows[0].profile,original);
 });
 
-apiTest('server: mixed explicit and omitted standard variants seed difficulty from the latest imported baseline',async()=>{
+apiTest('server: mixed explicit, blank and omitted standard variants seed difficulty from the latest imported baseline',async()=>{
  const {normalizeSettings}=await import('../server/domain.js'),run={id:'mixed-standard',kind:'baseline',settings:{...normalizeSettings({gameId:'traffic'}),seed:42}},older={...playSession(run),finishedAt:'2026-01-01T12:00:00.000Z'},latest={...playSession(run,{omit:true}),finishedAt:'2026-01-02T15:30:00.000+03:30'};delete latest.variant;
  const profile={id:'mixed-standard-case',firstName:'مراجع',lastName:'آخرین ارزیابی',birthDate:'2016-01-01',grade:'پایهٔ ۳',school:'امید',createdAt:'2025-12-01T12:00:00.000+03:30'},document={version:1,profile,records:[{id:'older-standard',kind:'baseline',profileId:profile.id,result:older},{id:'latest-no-variant',kind:'baseline',profileId:profile.id,result:latest}]};
+ document.records.push({id:'oldest-blank-variant',kind:'baseline',profileId:profile.id,result:{...older,variant:'',finishedAt:'2025-12-31T12:00:00Z'}});
  const preview=await admin.call('/imports/preview',{method:'POST',body:{document}});assert.deepEqual(preview.data.errors,[]);const imported=await admin.call('/imports/commit',{method:'POST',body:{previewId:preview.data.id,mapping:[{sourceId:profile.id,targetId:null}]}});assert.equal(imported.status,200);const id=imported.data.childIds[0],settings=(await admin.call(`/children/${id}/difficulty`)).data.settings;assert.equal(settings.length,1);assert.equal(settings[0].variant,'standard');assert.equal(settings[0].level,'easy');
  const saved=(await db.pool.query('SELECT result,finished_at FROM game_sessions WHERE child_id=$1 AND legacy_id=$2',[id,'latest-no-variant'])).rows[0];assert.equal(saved.result.finishedAt,latest.finishedAt);assert.equal(saved.finished_at.toISOString(),'2026-01-02T12:00:00.000Z');assert.equal((await db.pool.query('SELECT created_at FROM children WHERE id=$1',[id])).rows[0].created_at.toISOString(),'2025-12-01T08:30:00.000Z');
  const reordered={...document,profile:Object.fromEntries(Object.entries(profile).reverse())};const again=await admin.call('/imports/preview',{method:'POST',body:{document:reordered}});assert.equal(again.data.profiles[0].targetId,id);const repeat=await admin.call('/imports/commit',{method:'POST',body:{previewId:again.data.id,mapping:[{sourceId:profile.id,targetId:id}]}});assert.equal(repeat.status,200);assert.equal(repeat.data.createdProfiles,0);assert.equal(repeat.data.importedRecords,0);
+});
+
+apiTest('server: a legacy baseline with a blank variant unlocks the standard game',async()=>{
+ const path=`/children/${seed.children[1].id}/sessions`;
+ const started=await admin.call(path,{method:'POST',body:{gameId:'ark',kind:'baseline',clientExperienceVersion:EXPERIENCE_VERSION}});
+ assert.equal(started.status,201);
+ const profile={...seed.children[1],id:'legacy-blank-variant-case'},result={...playSession(started.data),variant:''};
+ const document={version:1,profile,records:[{id:'blank-variant-ark',kind:'baseline',result}]};
+ const preview=await admin.call('/imports/preview',{method:'POST',body:{document}});
+ assert.deepEqual(preview.data.errors,[]);
+ const imported=await admin.call('/imports/commit',{method:'POST',body:{previewId:preview.data.id,mapping:[{sourceId:profile.id,targetId:seed.children[1].id}]}});
+ assert.equal(imported.data.importedRecords,1);
+ assert.ok((await otherUser.call(`/children/${seed.children[1].id}/assessment`)).data.steps.find(step=>step.gameId==='ark').baseline);
+ const training=await otherUser.call(path,{method:'POST',body:{gameId:'ark',kind:'training',clientExperienceVersion:EXPERIENCE_VERSION,clientPlayQuotaVersion:1}});
+ assert.equal(training.status,201,JSON.stringify(training.data));
 });
 
 apiTest('server: registration links create an active user atomically, hide tokens, and reject elevated roles',async()=>{
@@ -443,4 +459,8 @@ apiTest('server: dashboard assessment totals use the same version and language c
  await assess('stroop',4,'en');
  assert.equal(await total('en'),beforeEn);
  assert.equal(await total('fa'),beforeFa);
+ await db.pool.query(`UPDATE game_sessions SET result=jsonb_set(result,'{variant}',to_jsonb(''::text))
+  WHERE child_id=$1 AND result->>'gameId'='ark'`,[childId]);
+ assert.equal(await total('fa'),beforeFa);
+ assert.equal(await total('en'),beforeEn);
 });
