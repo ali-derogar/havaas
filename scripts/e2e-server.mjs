@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { testDatabase,seedAccounts } from '../tests/helpers/database.mjs';
 import { createApp } from '../server/app.js';
 import express from 'express';
-const db=await testDatabase(process.env.DATABASE_URL,`havaas_e2e_${process.pid}`),seed=await seedAccounts(db.pool);
+const db=await testDatabase(process.env.DATABASE_URL,`havaas_e2e_${process.pid}`),seed=await seedAccounts(db.pool,{quotaLimitMinutes:1440});
 process.env.APP_ORIGIN='http://127.0.0.1:4181';
 await mkdir('.local/verification',{recursive:true});await writeFile('.local/e2e-credentials.json',JSON.stringify(seed),{mode:0o600});
 const app=express();app.disable('x-powered-by');let pwaRelease=0;

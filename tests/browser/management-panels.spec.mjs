@@ -26,6 +26,26 @@ test('panels: a stale form keeps its draft, shows conflict, and reloads only aft
  await page.locator('#edit-user-form [name=school]').fill('مدرسهٔ نهایی');const saved=page.waitForResponse(r=>r.url().endsWith('/api/users/'+account.id)&&r.request().method()==='PATCH'&&r.status()===200);await page.locator('#edit-user-form button[type=submit]').click();await saved;await expect(page.locator('#account-status')).toContainText('ذخیره شد');expect((await current()).profile.concerns).toBe('یادداشت جدید محرمانه');expect((await guest.get('/api/bootstrap')).status()).toBe(200);
 });
 
+test('panels: quota conflict reload preserves the draft and refreshes the server revision',async({page})=>{
+ await inspect(page);await tab(page,'overview').click();
+ const form=page.locator('#play-quota-form'),limit=form.locator('[name=limitMinutes]');
+ await limit.fill('45');
+ const original=await current();
+ expect((await admin.patch(`/api/users/${account.id}/play-quota`,{headers:{'X-CSRF-Token':csrf},data:{limitMinutes:30,expectedRevision:original.playQuota.revision}})).ok()).toBe(true);
+ const conflict=page.waitForResponse(r=>r.url().endsWith(`/api/users/${account.id}/play-quota`)&&r.request().method()==='PATCH'&&r.status()===409);
+ await form.locator('button[type=submit]').click();await conflict;
+ await expect(page.locator('[data-play-quota-message]')).toContainText('جای دیگری');
+ await expect(limit).toHaveValue('45');await expect(page.locator('[data-action=reload-play-quota]')).toBeVisible();
+ const refreshed=page.waitForResponse(r=>r.url().endsWith(`/api/users/${account.id}`)&&r.request().method()==='GET'&&r.status()===200);
+ await page.locator('[data-action=reload-play-quota]').click();await refreshed;
+ await expect(limit).toHaveValue('45');await expect(page.locator('[data-play-quota-summary] dd').first()).toHaveText('۳۰ دقیقه');
+ await expect(form).toHaveAttribute('data-revision',String(original.playQuota.revision+1));
+ await expect(page.locator('[data-action=reload-play-quota]')).toBeHidden();await expect(page.locator('[data-play-quota-message]')).toBeHidden();
+ const saved=page.waitForResponse(r=>r.url().endsWith(`/api/users/${account.id}/play-quota`)&&r.request().method()==='PATCH'&&r.status()===200);
+ await form.locator('button[type=submit]').click();await saved;
+ expect((await current()).playQuota.limitMinutes).toBe(45);
+});
+
 test('panels: dirty forms survive tabs, RTL keys are manual, and save-and-continue finishes before navigation',async({page})=>{
  await inspect(page);await tab(page,'details').click();await page.locator('#edit-user-form [name=school]').fill('ذخیره با ادامه');await tab(page,'details').focus();await page.keyboard.press('ArrowLeft');await expect(tab(page,'sessions')).toBeFocused();await expect(tab(page,'details')).toHaveAttribute('aria-selected','true');await page.keyboard.press('Enter');await expect(page.locator('#user-sessions')).toBeVisible();await tab(page,'details').click();await expect(page.locator('#edit-user-form [name=school]')).toHaveValue('ذخیره با ادامه');
  await page.locator('.admin-sidebar [data-action=admin-users]').click();await expect(page.locator('.navigation-confirm')).toBeVisible();await page.locator('[data-guard=stay]').click();await expect(page.locator('#edit-user-form [name=school]')).toHaveValue('ذخیره با ادامه');
@@ -62,6 +82,8 @@ test('panels: a saved edit is acknowledged before refresh failure and retry only
 
 test('panels: session history and raw outcomes load on demand, with independent selection and public pagination',async({page,browser})=>{
  const auth=await(await guest.get('/api/auth/session')).json(),headers={'X-CSRF-Token':auth.csrfToken};
+ const quota=(await(await admin.get('/api/users/'+account.id)).json()).playQuota;
+ expect((await admin.patch('/api/users/'+account.id+'/play-quota',{headers:{'X-CSRF-Token':csrf},data:{limitMinutes:1440,expectedRevision:quota.revision}})).ok()).toBe(true);
  for(let i=0;i<26;i++){const run=await(await prepareFixtureSession(guest,`/api/children/${child.id}/sessions`,{headers,data:{gameId:'traffic',kind:i?'training':'baseline',clientExperienceVersion:2}})).json();expect((await guest.post(`/api/children/${child.id}/sessions/${run.id}/complete`,{headers,data:{result:playSession(run)}})).ok()).toBe(true);}
  let reports=0,details=0;page.on('request',r=>{const path=new URL(r.url()).pathname;if(path.endsWith('/reports'))reports++;if(/\/sessions\/[^/]+$/.test(path)&&r.method()==='GET')details++;});
  await inspect(page);expect(reports).toBe(0);await expect(page.locator('.session-history')).toHaveCount(0);await tab(page,'sessions').click();await expect(page.locator('.session-history tbody tr')).toHaveCount(20);expect(details).toBe(0);

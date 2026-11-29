@@ -31,6 +31,7 @@ export class PlayQuotaRun {
   this.deadline=0;
   this.started=false;
   this.active=false;
+  this.acquiring=false;
  }
  async command(action,body={},keepalive=false){
   const sequence=++this.sequence,sentAt=Date.now();
@@ -48,7 +49,8 @@ export class PlayQuotaRun {
   this.onStatus(data.quota);
  }
  async acquire(action,active){
-  this.active=active;
+  if(this.acquiring||this.stopped)return false;
+  this.acquiring=true;
   try{
    const response=await this.command(action,{active,...(action==='start'&&this.sessionId?{sessionId:this.sessionId}:{})});
    if(this.stopped){
@@ -56,11 +58,12 @@ export class PlayQuotaRun {
     if(action==='start')void this.command(this.stopped,{},true).catch(()=>{});
     return false;
    }
+   this.active=active;
    this.started=true;
    this.expired=false;
    this.accept(response);
    this.heartbeatTimer??=setInterval(()=>{
-    if(!document.hidden&&this.valid())void this.pulse();
+    if(!document.hidden&&!this.acquiring&&this.valid())void this.pulse();
    },HEARTBEAT_MS);
    return this.valid();
   }catch(error){
@@ -70,6 +73,8 @@ export class PlayQuotaRun {
     void this.command('heartbeat',{active:false},true).catch(()=>{});
    }
    throw error;
+  }finally{
+   this.acquiring=false;
   }
  }
  start(){return this.acquire('start',false);}
@@ -86,15 +91,17 @@ export class PlayQuotaRun {
   return false;
  }
  async pulse(){
+  if(this.acquiring)return;
   const sequence=this.sequence+1;
   try{
    const response=await this.command('heartbeat',{active:this.active},!this.active);
-   if(!this.expired&&this.valid())this.accept(response);
+   if(!this.expired)this.accept(response);
   }catch(error){
    if(sequence>=this.acknowledged&&((error.status>=400&&error.status<500)||error.code==='INVALID_RESPONSE'))this.expire(error);
   }
  }
  setActive(active){
+  if(this.acquiring)return Promise.resolve(false);
   if(this.active===active||!this.valid())return Promise.resolve(this.valid());
   this.active=active;
   return this.pulse();

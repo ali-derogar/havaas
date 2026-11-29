@@ -230,6 +230,41 @@ test('interface: a late quota resume cannot close a restart launch or revive the
   releaseResume?.();holdLaunch=false;releaseLaunch?.();await ui.flush();globalThis.fetch=originalFetch;Date.now=originalNow;
  }
 });
+test('interface: a failed quota start retries with a fresh run',async()=>{
+ const ui=await fixture({autoReady:false,records:initialBaselines(7)}),fetcher=globalThis.fetch,starts=[];
+ globalThis.fetch=async(url,options={})=>{
+  const path=new URL(url,'http://localhost').pathname,body=options.body?JSON.parse(options.body):{};
+  if(path.startsWith('/api/play-quota/runs/')&&body.action==='start'){
+   starts.push(path);
+   if(starts.length===1)throw new TypeError('Start unavailable');
+  }
+  return fetcher(url,options);
+ };
+ try{
+  await ui.click('open','[data-game="traffic"]');await ui.click('main-game');for(let i=0;i<5&&!ui.document.querySelector('[data-action="begin-game"]');i++)await ui.flush();
+  assert.ok(ui.document.querySelector('[data-action="begin-game"]'),ui.document.querySelector('#app-status')?.textContent||ui.location.hash);
+  await ui.click('begin-game');await ui.advance(3000);await ui.flush();
+  assert.equal(starts.length,1);assert.ok(ui.document.querySelector('[data-action="begin-game"]'));
+  await ui.click('begin-game');await ui.advance(3000);await ui.flush();
+  assert.equal(starts.length,2);assert.notEqual(starts[0],starts[1]);
+  assert.equal(ui.document.querySelector('.play-panel').dataset.phase,'playing');
+ }finally{globalThis.fetch=fetcher;}
+});
+test('interface: quota expiry settles an expired reaction trial before resume',async()=>{
+ const ui=await fixture({autoReady:false,autoReview:false,records:initialBaselines(7)}),originalNow=Date.now;
+ try{
+  await ui.click('open','[data-game="traffic"]');await ui.click('main-game');for(let i=0;i<5&&!ui.document.querySelector('[data-action="begin-game"]');i++)await ui.flush();
+  assert.ok(ui.document.querySelector('[data-action="begin-game"]'),ui.document.querySelector('#app-status')?.textContent||ui.location.hash);
+  await ui.click('begin-game');await ui.advance(3000);await ui.flush();
+  assert.equal(ui.document.querySelector('#position').textContent,'۱ از ۱۵۰');
+  Date.now=()=>originalNow()+13000;await ui.advance(trialMs(ui));
+  assert.ok(ui.document.querySelector('#modal').open);
+  Date.now=originalNow;await ui.click('resume');await ui.flush();
+  assert.ok(!ui.document.querySelector('#modal').open);assert.equal(ui.document.querySelector('#position').textContent,'۲ از ۱۵۰');
+  await ui.advance(trialMs(ui)-1);assert.equal(ui.document.querySelector('#position').textContent,'۲ از ۱۵۰');
+  await ui.advance(1);assert.equal(ui.document.querySelector('#position').textContent,'۳ از ۱۵۰');
+ }finally{Date.now=originalNow;}
+});
 test('interface: denied localStorage does not interrupt a full game',async()=>{
   const ui=await fixture({blockedStorage:true});await ui.click('open','[data-game="ark"]');await ui.click('practice');await finishAdventure(ui,'ark',true,'easy');
   await ui.click('detail');await ui.setPolicy('easy');await ui.click('main-game');await finishAdventure(ui,'ark',false,'easy');assert.ok(ui.document.querySelector('.local-note').textContent.includes('نتیجه ذخیره شد'));assert.ok(ui.document.querySelector('.best-score').textContent.includes('۴ از ۴'));await ui.click('home');assert.equal(ui.document.querySelectorAll('.game-card').length,7);

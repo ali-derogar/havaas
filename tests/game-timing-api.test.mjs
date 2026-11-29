@@ -15,7 +15,7 @@ class Client{
  }
  async login(key){await this.call('/auth/session');assert.equal((await this.call('/auth/login','POST',{identifier:seed.users[key].username,password:seed.password})).status,200);return this;}
 }
-before(async()=>{if(!source)return;db=await testDatabase(source,`havaas_timings_${process.pid}`);seed=await seedAccounts(db.pool);server=createApp({pool:db.pool,secret:'timing-test-secret-at-least-thirty-two-characters',loginLimit:200}).listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));base=`http://127.0.0.1:${server.address().port}`;admin=await new Client().login('admin');user=await new Client().login('user');});
+before(async()=>{if(!source)return;db=await testDatabase(source,`havaas_timings_${process.pid}`);seed=await seedAccounts(db.pool,{quotaLimitMinutes:1440});server=createApp({pool:db.pool,secret:'timing-test-secret-at-least-thirty-two-characters',loginLimit:200}).listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));base=`http://127.0.0.1:${server.address().port}`;admin=await new Client().login('admin');user=await new Client().login('user');});
 after(async()=>{if(!db)return;await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});await db.close();});
 const apiTest=(name,fn)=>test(name,{skip:!source},fn);
 const identity={gameId:'traffic',variant:'standard',timingFamily:'standard',level:'hard'};

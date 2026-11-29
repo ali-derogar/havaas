@@ -21,7 +21,7 @@ class Client{
 }
 const apiTest=(name,fn)=>test(name,{skip:!source},fn);
 before(async()=>{
- if(!source)return;db=await testDatabase(source,`havaas_test_${process.pid}`);seed=await seedAccounts(db.pool);
+ if(!source)return;db=await testDatabase(source,`havaas_test_${process.pid}`);seed=await seedAccounts(db.pool,{quotaLimitMinutes:1440});
  server=createApp({pool:db.pool,loginLimit:200,secret:'test-session-secret-at-least-thirty-two-characters'}).listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));base=`http://127.0.0.1:${server.address().port}`;
  admin=await new Client().login(seed.users.admin);user=await new Client().login(seed.users.user);otherUser=await new Client().login(seed.users.otherUser);
 });

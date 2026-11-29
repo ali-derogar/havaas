@@ -24,6 +24,7 @@ function settle(quota,run,now){
   let from=run.accountedAt;
   const until=Math.min(now,run.leaseEndsAt);
   if(until>from){
+   if(run.activeMs!==null)run.activeMs+=until-from;
    if(quota.windowEndsAt!==null&&until>=quota.windowEndsAt){
     from=Math.max(from,quota.windowEndsAt);
     quota.windowEndsAt=null;
@@ -41,10 +42,20 @@ function settle(quota,run,now){
   quota.used_ms=0;
  }
 }
-const runFrom=row=>row&&({...row,sequence:Number(row.sequence),accountedAt:+row.accounted_at,leaseEndsAt:+row.lease_ends_at});
+function charge(quota,durationMs,now){
+ let remaining=durationMs,from=now;
+ while(remaining>0){
+  if(quota.windowEndsAt!==null&&from>=quota.windowEndsAt){quota.windowEndsAt=null;quota.used_ms=0;}
+  quota.windowEndsAt??=from+DAY_MS;
+  const applied=Math.min(remaining,quota.windowEndsAt-from);
+  quota.used_ms+=applied;remaining-=applied;from+=applied;
+ }
+}
+const runFrom=row=>row&&({...row,sequence:Number(row.sequence),accountedAt:+row.accounted_at,leaseEndsAt:+row.lease_ends_at,
+ activeMs:row.active_ms===null?null:Number(row.active_ms),activatedAt:row.activated_at===null?null:+row.activated_at});
 async function saveRun(db,run){
- await db.query('UPDATE play_quota_runs SET state=$2,sequence=$3,accounted_at=$4,lease_ends_at=$5 WHERE id=$1',
-  [run.id,run.state,run.sequence,date(run.accountedAt),date(run.leaseEndsAt)]);
+ await db.query('UPDATE play_quota_runs SET state=$2,sequence=$3,accounted_at=$4,lease_ends_at=$5,active_ms=$6,activated_at=$7 WHERE id=$1',
+  [run.id,run.state,run.sequence,date(run.accountedAt),date(run.leaseEndsAt),run.activeMs,date(run.activatedAt)]);
 }
 async function withQuota(db,userId,clock,fn){
  await db.query('INSERT INTO play_quotas(user_id) VALUES($1) ON CONFLICT DO NOTHING',[userId]);
@@ -69,16 +80,21 @@ export function createPlayQuota(pool,{clock=Date.now}={}){
   async checkNew(db,user){
    if(user.role!=='admin')await withQuota(db,user.id,clock,allowNew);
   },
-  async complete(db,user,session){
+  async complete(db,user,session,result){
    if(!session.play_quota_required)return;
-   await withQuota(db,user.id,clock,async(quota,run)=>{
+   await withQuota(db,user.id,clock,async(quota,run,now)=>{
     const bound=run?.game_session_id===session.id?run:runFrom((await db.query(
-     'SELECT * FROM play_quota_runs WHERE user_id=$1 AND game_session_id=$2',[user.id,session.id])).rows[0]);
-    check(bound&&bound.state!=='abandoned',uiText('برای ثبت نتیجه، بازی باید با تأیید سرور شروع شده باشد.'),409,'PLAY_RUN_REQUIRED');
+     'SELECT * FROM play_quota_runs WHERE user_id=$1 AND game_session_id=$2 AND state IN (\'active\',\'paused\',\'finished\')',[user.id,session.id])).rows[0]);
+    check(bound&&bound.activatedAt!==null,uiText('برای ثبت نتیجه، بازی باید با تأیید سرور شروع شده باشد.'),409,'PLAY_RUN_REQUIRED');
+    if(bound.activeMs!==null&&result.durationMs>bound.activeMs){
+     charge(quota,result.durationMs-bound.activeMs,now);
+     bound.activeMs=result.durationMs;
+    }
     if(live(bound)){
      bound.state='finished';
      quota.current_run_id=null;
     }
+    if(bound!==run)await saveRun(db,bound);
    });
   },
   register(app,role){
@@ -131,8 +147,8 @@ export function createPlayQuota(pool,{clock=Date.now}={}){
       }
       if(action==='abandon'&&sequence>1){
        // Closing the page can reach the server before its pending start request.
-       const cancelled=await db.query(`INSERT INTO play_quota_runs(id,user_id,state,sequence,accounted_at,lease_ends_at)
-        VALUES($1,$2,'abandoned',$3,$4,$4) ON CONFLICT(id) DO NOTHING`,[id,userId,sequence,date(now)]);
+       const cancelled=await db.query(`INSERT INTO play_quota_runs(id,user_id,state,sequence,accounted_at,lease_ends_at,active_ms)
+        VALUES($1,$2,'abandoned',$3,$4,$4,0) ON CONFLICT(id) DO NOTHING`,[id,userId,sequence,date(now)]);
        if(!cancelled.rowCount)throw unavailable();
        return response(now);
       }
@@ -142,12 +158,14 @@ export function createPlayQuota(pool,{clock=Date.now}={}){
       if(sessionId){
        const eligible=(await db.query(`SELECT 1 FROM game_sessions s JOIN children c ON c.id=s.child_id
         WHERE s.id=$1 AND s.actor_id=$2 AND c.owner_user_id=$2 AND s.play_quota_required AND s.result IS NULL
-        AND NOT EXISTS(SELECT 1 FROM play_quota_runs WHERE game_session_id=s.id)`,[sessionId,userId])).rowCount;
+        AND NOT EXISTS(SELECT 1 FROM play_quota_runs r WHERE r.game_session_id=s.id
+         AND (r.state='finished' OR (r.state IN ('active','paused') AND r.lease_ends_at>$3)))`,[sessionId,userId,date(now)])).rowCount;
        check(eligible,uiText('جلسهٔ متعلق به این حساب پیدا نشد.'),404);
+       await db.query("UPDATE play_quota_runs SET state='replaced' WHERE game_session_id=$1 AND state IN ('active','paused') AND lease_ends_at<=$2",[sessionId,date(now)]);
       }
       if(run)run.state='replaced';
-      const inserted=await db.query(`INSERT INTO play_quota_runs(id,user_id,game_session_id,state,sequence,accounted_at,lease_ends_at)
-       VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING`,[id,userId,sessionId??null,state,sequence,date(now),date(now+LEASE_MS)]);
+      const inserted=await db.query(`INSERT INTO play_quota_runs(id,user_id,game_session_id,state,sequence,accounted_at,lease_ends_at,active_ms,activated_at)
+       VALUES($1,$2,$3,$4,$5,$6,$7,0,$8) ON CONFLICT(id) DO NOTHING`,[id,userId,sessionId??null,state,sequence,date(now),date(now+LEASE_MS),date(state==='active'?now:null)]);
       if(!inserted.rowCount)throw unavailable();
       quota.current_run_id=id;
       if(state==='active')quota.windowEndsAt??=now+DAY_MS;
@@ -159,6 +177,7 @@ export function createPlayQuota(pool,{clock=Date.now}={}){
      }
      run.sequence=sequence;
      if(action==='finish'||action==='abandon'){
+      if(action==='finish')check(run.activatedAt!==null,uiText('برای ثبت نتیجه، بازی باید با تأیید سرور شروع شده باشد.'),409,'PLAY_RUN_REQUIRED');
       run.state=action==='finish'?'finished':'abandoned';
       run.leaseEndsAt=now;
       quota.current_run_id=null;
@@ -166,7 +185,10 @@ export function createPlayQuota(pool,{clock=Date.now}={}){
       run.state=state;
       run.accountedAt=now;
       run.leaseEndsAt=now+LEASE_MS;
-      if(run.state==='active')quota.windowEndsAt??=now+DAY_MS;
+      if(run.state==='active'){
+       run.activatedAt??=now;
+       quota.windowEndsAt??=now+DAY_MS;
+      }
      }
      return response(run.leaseEndsAt);
     }));

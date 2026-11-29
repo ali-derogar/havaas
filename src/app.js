@@ -368,15 +368,17 @@ async function start(practice, forceBaseline = false, repeatOptions = null) {
   repeatingPractice=Boolean(repeatOptions);
   const game = GAME_MAP[selectedGame];
   page(lt`<div class="play-heading"><div><span class="section-kicker">${practice ? sessionIsBaseline ? uiText('۵ تمرین برای آموزش و ارزیابی پایه') : uiText('وقت تمرینه؛ امتیازت ثبت نمی‌شه') : uiText('نوبت ماجراجویی توئه')}</span><h1>${game.title}<span class="level-pill">${LEVELS[selectedLevel].label}</span></h1></div><div class="play-heading-actions">${themeSelector()}${guideControl('current',uiText('راهنما'))}<button class="icon-button sound-button" data-action="sound" aria-label="${progress.sound?uiText('خاموش‌کردن صدا و راهنمای گویا'):uiText('روشن‌کردن صدا و راهنمای گویا')}" aria-pressed="${progress.sound}">${icon(progress.sound?'sound':'mute')}</button><button class="button subtle pause-button" data-action="pause">${icon('pause')} توقف</button></div></div><section class="play-panel ${game.kind}" data-game="${game.id}" data-interval-ms="${engine.intervalMs||1000}" data-visible-ms="${engine.visibleMs||0}" style="--game-color:${game.color};--game-accent:${game.accent}" aria-label="محیط بازی"><div class="play-hud"><div><span id="progress-label"></span><b id="position"></b></div><div class="hud-time">${icon('clock')}<div><span id="time-label"></span><b id="time"></b></div></div><div><span>پاسخ‌های هدف درست</span><b id="hits">۰</b></div></div><div class="progress-track"><span id="progress-fill"></span></div><div class="instruction-strip" id="instruction"></div><div id="arena" class="arena"></div><div class="play-controls" id="play-controls"></div><div class="visual-feedback" id="visual-feedback" aria-hidden="true"><span class="feedback-good">${icon('check')}</span><span class="feedback-wrong">${icon('repeat')}</span><span class="feedback-cleared">${icon('spark')}</span><strong class="feedback-label"></strong></div><div id="feedback" class="feedback" role="status">با آرامش و دقت شروع کن؛ تو می‌تونی!</div></section><p class="play-footnote">${icon('info')} ${practice ? sessionIsBaseline ? uiText('این پنج تمرین برای آموزش و پیشنهاد سطح اولیه ثبت می‌شوند.') : uiText('این بخش فقط برای یادگرفتن قانون بازیه.') : game.kind==='reaction' ? uiText('محرک کوتاه دیده می‌شه؛ تا شروع نوبت بعد فرصت پاسخ داری.') : uiText('عجله نکن؛ انتخاب درست، مهم‌تر از انتخاب سریعه.')}</p>`, 'play-main');
-  if(quota){
-    const run=new PlayQuotaRun({request,accountId:currentUser.id,sessionId:remoteRun?.id,onStatus:data=>{if(playQuotaRun===run)renderPlayQuota(data);},
-      onExpired:error=>{if(playQuotaRun===run&&route==='play'&&playPhase==='playing')pauseForQuota(error);}});
-    playQuotaRun=run;
-    document.querySelector('.play-panel').insertAdjacentHTML('afterend','<p class="play-quota-note" id="play-quota-note"></p>');
-    renderPlayQuota(quota);
-  }
+  if(quota)createPlayQuotaRun(remoteRun?.id,quota);
   updatePlay();
   frame = requestAnimationFrame(loop);
+}
+function createPlayQuotaRun(sessionId,quota){
+  const run=new PlayQuotaRun({request,accountId:currentUser.id,sessionId,onStatus:data=>{if(playQuotaRun===run){run.quota=data;renderPlayQuota(data);}},
+    onExpired:error=>{if(playQuotaRun===run&&route==='play'&&playPhase==='playing')pauseForQuota(error);}});
+  playQuotaRun=run;run.quota=quota;
+  if(!document.querySelector('#play-quota-note'))document.querySelector('.play-panel').insertAdjacentHTML('afterend','<p class="play-quota-note" id="play-quota-note"></p>');
+  renderPlayQuota(quota);
+  return run;
 }
 function renderPlayQuota(quota){
   const remaining=lt`زمان باقی‌ماندهٔ سهمیه ${quotaTime(quota.remainingMs)}`;
@@ -409,6 +411,7 @@ async function acquirePlayQuota(run){
     else enterPlay();
   }catch(error){
     if(playQuotaRun!==run||route!=='play')return;
+    createPlayQuotaRun(run.sessionId,run.quota);
     playPhase='ready';arenaKey='';updatePlay();
     if(error.details?.quota)renderPlayQuota(error.details.quota);
     showError(error);
@@ -622,8 +625,8 @@ function pause(message='') {
   openModal(lt`<span class="pause-emblem">${icon('pause')}</span><h2 id="modal-title">یک نفس تازه کن.</h2><p>بازی و زمان متوقف شده. هر وقت آماده بودی، از همین‌جا ادامه بده.</p><p id="play-quota-pause" role="status" ${message?'':'hidden'}>${esc(message)}</p>${guideControl(guidanceKey({...engine,...gameOptions(),n:engine.n,phase:engine.current?.phase}))}${languageSelector(pendingLocale||getLocale())}<div class="modal-buttons"><button class="button primary" data-action="resume">ادامهٔ بازی ${icon('play')}</button><button class="button subtle" data-action="restart">از اول شروع کن ${icon('repeat')}</button><button class="text-button" data-action="home">برگشت به بازی‌ها ${icon('home')}</button></div>`, 'pause');
 }
 function pauseForQuota(error){
-  engine.clock.pause();
-  engine.transitionClock?.pause();
+  engine.pause();
+  if(engine.done)return finish();
   const message=error?.message||uiText('برای ادامهٔ بازی، اتصال به سرور را برقرار کنید.');
   if(!showPlayPauseMessage(message))pause(message);
 }
@@ -637,6 +640,7 @@ function showPlayPauseMessage(message){
 }
 async function resumePlayQuota(run){
   if(quotaResumeAttempt===run)return;
+  guidance.stop();
   quotaResumeAttempt=run;
   const session=engine,button=modal.querySelector('[data-action="resume"]');
   if(button)button.disabled=true;

@@ -34,3 +34,30 @@ test('resume asks the server to activate play before the client continues',async
   assert.equal(await run.resume(),true);assert.deepEqual(actions.map(body=>[body.action,body.active]),[['resume',true]]);assert.equal(run.active,true);
  }finally{await run.stop('finish');}
 });
+
+test('a pending resume cannot emit an active heartbeat or accept a conflicting pause',async()=>{
+ const actions=[];let releaseResume,resumeReceived;
+ const heldResume=new Promise(resolve=>{releaseResume=resolve;}),received=new Promise(resolve=>{resumeReceived=resolve;});
+ const run=create(async(_path,options)=>{
+  const body=options.body;actions.push([body.action,body.active]);
+  if(body.action==='resume'){resumeReceived();await heldResume;}
+  return {quota,leaseMs:12000};
+ });
+ try{
+  await run.start();
+  const resuming=run.resume();await received;
+  await run.pulse();await run.setActive(false);
+  assert.deepEqual(actions,[['start',false],['resume',true]]);
+  releaseResume();assert.equal(await resuming,true);assert.equal(run.active,true);
+ }finally{releaseResume();await run.stop('finish');}
+});
+
+test('a fresh heartbeat renews a lease even when its response arrives on the old deadline',async()=>{
+ const originalNow=Date.now;let now=1000;Date.now=()=>now;
+ const run=create(async()=>({quota,leaseMs:12000}));
+ try{
+  await run.start();assert.equal(run.deadline,13000);
+  now=13000;await run.pulse();
+  assert.equal(run.expired,false);assert.equal(run.deadline,25000);assert.equal(run.acknowledged,2);
+ }finally{Date.now=originalNow;clearTimeout(run.expiryTimer);clearInterval(run.heartbeatTimer);}
+});

@@ -11,11 +11,12 @@ export async function testDatabase(source,name){
   await migrate(pool);
   return {pool,url:url.href,async close(){await pool.end();await Promise.all(disconnections);await manager.query(`DROP DATABASE ${name} WITH (FORCE)`);await manager.end();}};
 }
-export async function seedAccounts(pool){
+export async function seedAccounts(pool,{quotaLimitMinutes}={}){
  const hash=await passwordHash(testPassword),users={};
  for(const [key,role,name] of [['admin','admin','مدیر مرکز'],['user','user','کاربر اول'],['otherUser','user','کاربر دوم']]){
    const id=randomUUID(),username=key.toLowerCase(),email=`${username}@example.test`;await pool.query('INSERT INTO users(id,username,email,name,role,password_hash) VALUES($1,$2,$3,$4,$5,$6)',[id,username,email,name,role,hash]);users[key]={id,username,email,name,role};
  }
+ if(quotaLimitMinutes!==undefined)await pool.query('INSERT INTO play_quotas(user_id,limit_minutes) SELECT id,$1 FROM users WHERE role=$2',[quotaLimitMinutes,'user']);
  const children=[];
  for(let i=0;i<2;i++){
   const id=randomUUID(),profile={firstName:i?'علی':'سارا',lastName:'آزمون',birthDate:'2016-01-01',grade:'پایهٔ ۳',school:'امید',concerns:`clinical-secret-${i}`};

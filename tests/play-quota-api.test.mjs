@@ -175,3 +175,85 @@ test('an admitted game uses time only once the browser is actively playing',{ski
  now+=500;
  assert.equal((await send(path,'finish',3)).data.quota.usedMs,500);
 });
+
+test('a never-active run cannot finish or save a result',{skip:!source},async()=>{
+ const sessionPath=`/children/${seed.children[1].id}/sessions`;
+ const prepared=await other.call(sessionPath,'POST',{gameId:'traffic',kind:'baseline',clientPlayQuotaVersion:1});
+ assert.equal(prepared.status,201);
+ const path=runPath();
+ assert.equal((await send(path,'start',1,{active:false,sessionId:prepared.data.id},other)).status,200);
+ const completion=`${sessionPath}/${prepared.data.id}/complete`,result={result:playSession(prepared.data)};
+ assert.equal((await other.call(completion,'POST',result)).data.code,'PLAY_RUN_REQUIRED');
+ assert.equal((await send(path,'finish',2,{},other)).data.code,'PLAY_RUN_REQUIRED');
+ assert.equal((await send(path,'resume',3,{active:true},other)).status,200);
+ assert.equal((await send(path,'finish',4,{},other)).status,200);
+ assert.equal((await other.call(completion,'POST',result)).status,200);
+ const row=(await db.pool.query('SELECT active_ms FROM play_quota_runs WHERE id=$1',[path.split('/').at(-1)])).rows[0];
+ assert.equal(Number(row.active_ms),playSession(prepared.data).durationMs);
+});
+
+test('immediate canonical completion is charged once for its validated duration',{skip:!source},async()=>{
+ const current=await own(other);assert.equal((await change(seed.users.otherUser.id,{reset:true,expectedRevision:current.revision})).status,200);
+ const sessionPath=`/children/${seed.children[1].id}/sessions`;
+ const prepared=await other.call(sessionPath,'POST',{gameId:'traffic',kind:'baseline',clientPlayQuotaVersion:1});
+ assert.equal(prepared.status,201);
+ const path=runPath(),result=playSession(prepared.data);
+ assert.equal((await send(path,'start',1,{active:true,sessionId:prepared.data.id},other)).status,200);
+ const completion=`${sessionPath}/${prepared.data.id}/complete`;
+ assert.equal((await other.call(completion,'POST',{result})).status,200);
+ assert.equal((await own(other)).usedMs,result.durationMs);
+ assert.equal((await other.call(completion,'POST',{result})).status,200);
+ assert.equal((await own(other)).usedMs,result.durationMs);
+});
+
+test('cumulative active time survives an admin reset and only the duration shortfall is charged',{skip:!source},async()=>{
+ const userId=seed.users.otherUser.id,current=await own(other);
+ assert.equal((await change(userId,{reset:true,expectedRevision:current.revision})).status,200);
+ const sessionPath=`/children/${seed.children[1].id}/sessions`;
+ const prepared=await other.call(sessionPath,'POST',{gameId:'traffic',kind:'baseline',clientPlayQuotaVersion:1});
+ assert.equal(prepared.status,201);
+ const path=runPath(),result=playSession(prepared.data);
+ assert.equal((await send(path,'start',1,{active:true,sessionId:prepared.data.id},other)).status,200);
+ now+=2000;assert.equal((await send(path,'heartbeat',2,{active:true},other)).status,200);
+ let row=(await db.pool.query('SELECT active_ms FROM play_quota_runs WHERE id=$1',[path.split('/').at(-1)])).rows[0];
+ assert.equal(Number(row.active_ms),2000);
+ const beforeReset=await own(other);
+ assert.equal((await change(userId,{reset:true,expectedRevision:beforeReset.revision})).status,200);
+ row=(await db.pool.query('SELECT active_ms FROM play_quota_runs WHERE id=$1',[path.split('/').at(-1)])).rows[0];
+ assert.equal(Number(row.active_ms),2000);assert.equal((await own(other)).usedMs,0);
+ assert.equal((await other.call(`${sessionPath}/${prepared.data.id}/complete`,'POST',{result})).status,200);
+ assert.equal((await own(other)).usedMs,result.durationMs-2000);
+});
+
+test('cumulative active time survives a quota window rollover',{skip:!source},async()=>{
+ const userId=seed.users.otherUser.id,current=await own(other);
+ assert.equal((await change(userId,{reset:true,expectedRevision:current.revision})).status,200);
+ const path=runPath();assert.equal((await send(path,'start',1,{active:true},other)).status,200);
+ const windowEnds=Date.parse((await own(other)).windowEndsAt);
+ now=windowEnds-5000;const resumed=await send(path,'resume',2,{active:true},other);assert.equal(resumed.status,200,JSON.stringify(resumed.data));
+ now+=10000;const across=await send(path,'heartbeat',3,{active:true},other);
+ assert.equal(across.status,200);assert.equal(across.data.quota.usedMs,5000);
+ assert.equal(across.data.quota.windowEndsAt,stamp(windowEnds+DAY));
+ const row=(await db.pool.query('SELECT active_ms FROM play_quota_runs WHERE id=$1',[path.split('/').at(-1)])).rows[0];
+ assert.equal(Number(row.active_ms),22000);
+ assert.equal((await send(path,'finish',4,{},other)).status,200);
+});
+
+test('a prepared session can bind a fresh run after abandonment or lease expiry',{skip:!source},async()=>{
+ const userId=seed.users.otherUser.id,current=await own(other);
+ assert.equal((await change(userId,{reset:true,expectedRevision:current.revision})).status,200);
+ const sessionPath=`/children/${seed.children[1].id}/sessions`;
+ const prepared=await other.call(sessionPath,'POST',{gameId:'traffic',kind:'baseline',clientPlayQuotaVersion:1});
+ assert.equal(prepared.status,201);
+ const abandoned=runPath();
+ assert.equal((await send(abandoned,'start',1,{active:false,sessionId:prepared.data.id},other)).status,200);
+ assert.equal((await send(abandoned,'abandon',2,{},other)).status,200);
+ const fresh=runPath();assert.equal((await send(fresh,'start',1,{active:false,sessionId:prepared.data.id},other)).status,200);
+ assert.equal((await send(fresh,'abandon',2,{},other)).status,200);
+ now+=13000;
+ const expired=runPath();assert.equal((await send(expired,'start',1,{active:false,sessionId:prepared.data.id},other)).status,200);
+ assert.equal((await send(fresh,'resume',3,{active:true},other)).data.code,'PLAY_RUN_UNAVAILABLE');
+ assert.equal((await send(expired,'resume',2,{active:true},other)).status,200);
+ assert.equal((await send(expired,'finish',3,{},other)).status,200);
+ assert.equal((await other.call(`${sessionPath}/${prepared.data.id}/complete`,'POST',{result:playSession(prepared.data)})).status,200);
+});

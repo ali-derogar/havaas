@@ -162,7 +162,7 @@ export function createApp({pool,secret=process.env.SESSION_SECRET,production=pro
       const run=(await db.query('SELECT * FROM game_sessions WHERE id=$1 AND child_id=$2 FOR NO KEY UPDATE',[req.params.sessionId,req.params.id])).rows[0];check(run&&run.actor_id===req.user.id,uiText('جلسهٔ متعلق به این حساب پیدا نشد.'),404);
       if(run.result)return run;
       const result=canonicalResult(run,req.body.result),s=run.settings;
-      await playQuota.complete(db,req.user,run);
+      await playQuota.complete(db,req.user,run,result);
       await db.query(`UPDATE difficulty SET level=$1,revision=revision+1,updated_at=now() WHERE child_id=$2 AND game_id=$3 AND variant=$4 AND protocol=$5 AND mode='adaptive' AND revision=$6`,[recommendLevel(result).level,run.child_id,s.gameId,s.variant,s.protocolVersion,run.difficulty_revision]);
       return (await db.query('UPDATE game_sessions SET result=$1,finished_at=now() WHERE id=$2 RETURNING *',[result,run.id])).rows[0];
     });res.json({record:recordDTO(row,req.user),...(req.body.view==='panel'?{panelSummary:await panelSummary(pool,req.params.id,req.get('X-App-Locale')==='en'?'en':'fa'),bestScore:await bestScoreFor(pool,req.params.id,row.result,row.kind)}:{})});

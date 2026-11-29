@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 
 export async function admitFixturePlay(call,sessionId){
  const path=`/play-quota/runs/${randomUUID()}`;
- const started=await call(path,{action:'start',sequence:1,sessionId});
+ const started=await call(path,{action:'start',sequence:1,sessionId,active:true});
  assert.equal(started.status,200,JSON.stringify(started.data));
  const finished=await call(path,{action:'finish',sequence:2});
  assert.equal(finished.status,200,JSON.stringify(finished.data));
