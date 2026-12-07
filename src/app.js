@@ -6,7 +6,8 @@ import {themeSelector} from './theme-ui.js';
 import {PlatformMotion,platformTheme} from './platform-motion.js';
 import {sectionArt} from './platform-art.js';
 import {profileFamilies,profileEntry,validateProfileSettings} from './training-profiles.js';
-import {gameSettingsView,trainingProfilesList,trainingProfileEditor,profileAssignmentOptions,profileAssignmentSummary} from './training-profile-ui.js';
+import {gameSettingsView,promotionCriteriaForms,trainingProfilesList,trainingProfileEditor,profileAssignmentOptions,profileAssignmentSummary} from './training-profile-ui.js';
+import {SEARCH_SHAPE_VERSION} from './search-shapes.js';
 import {timingIdentity,defaultTiming,TIMING_VARIANTS,timingFields,timingPath} from './game-timing.js';
 import {createNavigationGuard,handleTabKey} from './navigation-guard.js';
 import {createHistoryNavigation} from './history-navigation.js';
@@ -294,7 +295,7 @@ function renderDetail(id, updateHash = true) {
   selectedLevel=guideState?'easy':policy?.level??'easy';
   lessonState = {steps:createLesson(id,{level:selectedLevel,material:selectedMaterial,theme:selectedTheme,trafficMode:selectedTrafficMode,targetCount:id==='search'?(selectedSearchMode==='dual'?2:1):(selectedHuntMode==='divided'?2:1)}),index:0,answered:false};
   const game = gameCopy(GAME_MAP[id]); document.title = lt`${game.title} — حواس`;
-  page(lt`<div class="breadcrumb"><button data-action="home">بازی‌ها</button>${icon('chevron')}<span>${game.title}</span></div>${guideState?lt`<div class="guided-banner"><b>ارزیابی اولیه · ${fa(GAMES.findIndex(game=>game.id===id)+1)} از ۷</b><span>این بخش شامل پنج تمرین در سطح آسان است.</span><button class="text-button" data-action="assessment">دیدن مسیر ارزیابی ←</button></div>`:""}<section class="intro-layout"><div class="intro-copy"><div class="eyebrow">${icon('spark')} ${game.skill}</div><h1>${game.title}</h1><details class="companion-guide intro-companion"><summary>راهنمای همراه</summary><p class="intro-description">${game.description}</p><ol class="rules">${game.rules.map((rule,i) => `<li><span>${fa(i+1)}</span><p>${rule}</p></li>`).join('')}</ol></details>${lessonState.steps.length?lt`<section class="lesson-box" id="lesson-box" aria-label="نمونهٔ آموزشی تعاملی">${lessonContent()}</section>`:""}<fieldset class="level-selector"><legend>سطح تمرین تعیین‌شده${policy?.trainingProfile?` · ${esc(policy.trainingProfile.name)}`:''}</legend><div class="levels">${Object.entries(LEVELS).map(([id,level],i) => `<button class="level-button ${selectedLevel === id ? 'selected' : ''}" data-action="level" data-level="${id}" aria-pressed="${selectedLevel === id}" ${guideState||currentUser?.role!=='admin'?"disabled":""}><span class="level-bars" aria-hidden="true">${[0,1,2].map(j=>`<i class="${j<=i?'lit':''}"></i>`).join('')}</span><b>${level.label}</b><small>${level.caption}</small></button>`).join('')}</div></fieldset>${id === 'hunt' ? lt`<fieldset class="theme-selector"><legend>با چی بازی کنیم؟</legend><div class="theme-options">${Object.entries(THEMES).map(([key,label]) => `<button class="theme-button ${key===selectedTheme?'selected':''}" data-action="theme" data-theme="${key}" aria-pressed="${key===selectedTheme}">${label}</button>`).join('')}</div></fieldset>` : ''}${taskOptions(game)}${assessmentInfo()}${currentUser?.role==='admin'&&activeProfile(clients)?lt`<div class="difficulty-policy"><span>روش سطح: ${policy?.mode==='fixed'?uiText('ثابت؛ انتخاب سطح، تنظیم ادمین را ثابت می‌کند.'):uiText('تطبیقی؛ سطح جلسهٔ بعد از عملکرد تعیین می‌شود.')}</span><button class="text-button" data-action="adaptive-level">فعال‌کردن سطح تطبیقی</button></div>`:''}<div class="start-row"><button class="button primary" data-action="practice">بریم تمرین کنیم ${icon('arrow')}</button>${!guideState && latestBaseline(clients,id,currentVariant()) ? uiText('<button class="button primary" data-action="main-game">بازی اصلی ←</button>') : uiText('<span>۵ تمرین؛ ارزیابی جدا از امتیاز اصلی</span>')}</div></div><aside class="intro-art" style="--card-color:${game.color}"><div class="intro-art-bubble">${gameArtwork(id,{theme:selectedTheme})}</div><div class="intro-art-note">${icon('target')} <span>یک قانون ساده، یک چالش جذاب</span></div><div class="session-summary" id="session-summary">${levelSummary(game)}</div></aside></section>`, 'content-main');
+  page(lt`<div class="breadcrumb"><button data-action="home">بازی‌ها</button>${icon('chevron')}<span>${game.title}</span></div>${guideState?lt`<div class="guided-banner"><b>ارزیابی اولیه · ${fa(GAMES.findIndex(game=>game.id===id)+1)} از ۷</b><span>این بخش شامل پنج تمرین در سطح آسان است.</span><button class="text-button" data-action="assessment">دیدن مسیر ارزیابی ←</button></div>`:""}<section class="intro-layout"><div class="intro-copy"><div class="eyebrow">${icon('spark')} ${game.skill}</div><h1>${game.title}</h1><details class="companion-guide intro-companion"><summary>راهنمای همراه</summary><p class="intro-description">${game.description}</p><ol class="rules">${game.rules.map((rule,i) => `<li><span>${fa(i+1)}</span><p>${rule}</p></li>`).join('')}</ol></details>${lessonState.steps.length?lt`<section class="lesson-box" id="lesson-box" aria-label="نمونهٔ آموزشی تعاملی">${lessonContent()}</section>`:""}<fieldset class="level-selector"><legend>سطح تمرین تعیین‌شده${policy?.trainingProfile?` · ${esc(policy.trainingProfile.name)}`:''}</legend><div class="levels">${Object.entries(LEVELS).map(([id,level],i) => `<button class="level-button ${selectedLevel === id ? 'selected' : ''}" data-action="level" data-level="${id}" aria-pressed="${selectedLevel === id}" ${guideState||currentUser?.role!=='admin'?"disabled":""}><span class="level-bars" aria-hidden="true">${[0,1,2].map(j=>`<i class="${j<=i?'lit':''}"></i>`).join('')}</span><b>${level.label}</b><small>${level.caption}</small></button>`).join('')}</div></fieldset>${id === 'hunt' ? lt`<fieldset class="theme-selector"><legend>با چی بازی کنیم؟</legend><div class="theme-options">${Object.entries(THEMES).map(([key,label]) => `<button class="theme-button ${key===selectedTheme?'selected':''}" data-action="theme" data-theme="${key}" aria-pressed="${key===selectedTheme}">${label}</button>`).join('')}</div></fieldset>` : ''}${taskOptions(game)}${assessmentInfo()}${currentUser?.role==='admin'&&activeProfile(clients)?lt`<div class="difficulty-policy"><span>روش سطح: ${policy?.mode==='fixed'?uiText('ثابت؛ جلسه‌ها با سطح تعیین‌شده اجرا می‌شوند.'):policy?.mode==='progressive'?uiText('ارتقای خودکار؛ کودک پس از قبولی به سطح بعد می‌رود.'):uiText('تطبیقی؛ سطح جلسهٔ بعد از عملکرد تعیین می‌شود.')}</span><button class="text-button" data-action="adaptive-level">فعال‌کردن سطح تطبیقی</button></div>`:''}<div class="start-row"><button class="button primary" data-action="practice">بریم تمرین کنیم ${icon('arrow')}</button>${!guideState && latestBaseline(clients,id,currentVariant()) ? uiText('<button class="button primary" data-action="main-game">بازی اصلی ←</button>') : uiText('<span>۵ تمرین؛ ارزیابی جدا از امتیاز اصلی</span>')}</div></div><aside class="intro-art" style="--card-color:${game.color}"><div class="intro-art-bubble">${gameArtwork(id,{theme:selectedTheme})}</div><div class="intro-art-note">${icon('target')} <span>یک قانون ساده، یک چالش جذاب</span></div><div class="session-summary" id="session-summary">${levelSummary(game)}</div></aside></section>`, 'content-main');
   if(guideState)document.querySelectorAll('[data-action="theme"],[data-action="hunt-mode"],[data-action="material"],[data-action="traffic-mode"],[data-action="search-mode"],[data-action="search-layout"]').forEach(button=>button.disabled=true);
   if(lessonState.steps.length)narrateEntry(lessonGuidanceKey(selectedGame,lessonState.steps[lessonState.index],gameOptions()));
 }
@@ -323,7 +324,7 @@ async function start(practice, forceBaseline = false, repeatOptions = null) {
   }
   const options={...(repeatOptions||gameOptions()),locale:getLocale()};
   if(repeatOptions){selectedGame=options.gameId;selectedLevel=options.level;}
-  const buttons=[...document.querySelectorAll('[data-action="practice"],[data-action="repeat-practice"],[data-action="main-game"],[data-action="replay"],[data-action="baseline"],[data-action="restart"]')].filter(button=>!button.disabled);
+  const buttons=[...document.querySelectorAll('[data-action="practice"],[data-action="repeat-practice"],[data-action="main-game"],[data-action="replay"],[data-action="next-level"],[data-action="baseline"],[data-action="restart"]')].filter(button=>!button.disabled);
   const attempt={buttons};
   launchAttempt=attempt;
   buttons.forEach(button=>button.disabled=true);
@@ -572,7 +573,12 @@ function renderResultActions() {
     const main=button('main-game',uiText('بزن بریم بازی اصلی'),morePractice?'subtle':'primary');
     content=(morePractice?repeat+main:main+repeat)+button('detail',uiText('برگشت به راهنما'));
     if(sessionIsBaseline)content+=uiText('<button class="text-button" data-action="assessment">ارزیابی سایر بازی‌ها</button>');
-  }else content=button('replay',lt`دوباره بازی کن ${icon('repeat')}`,'primary')+button('home',uiText('انتخاب بازی دیگه'));
+  }else{
+    const playAgain=completedRecord?.promotion
+      ? button('next-level',lt`بریم سطح بعد ${icon('arrow')}`,'primary')
+      : button('replay',lt`دوباره بازی کن ${icon('repeat')}`,'primary');
+    content=playAgain+button('home',uiText('انتخاب بازی دیگه'));
+  }
   actions.innerHTML=content+uiText('<button class="text-button" data-action="dashboard">دیدن اطلاعات کاربر و گزارش‌ها</button>');
   if(pendingSave)actions.querySelectorAll('button').forEach(button=>button.disabled=true);
 }
@@ -591,7 +597,7 @@ function finish({renderOnly=false}={}) {
   const stars = !result.completed?0:ratio>=.85?3:ratio>=.5?2:ratio>0?1:0;
   const title = session.practice ? sessionIsBaseline ? uiText('ارزیابی پایه کامل شد') : morePractice ? uiText('یک فرصت تازه برای تمرین!') : uiText('تمرین تموم شد، آماده‌ای؟') : !result.completed ? uiText('این سفر هنوز ادامه داره!') : ratio>=.85 ? uiText('چه تمرکز درخشانی!') : ratio>=.5 ? uiText('آفرین، خوب پیش رفتی!') : uiText('هر بار، یک قدم بهتر!');
   const caption = morePractice ? uiText('پنج تمرین رو انجام دادی. پیشنهاد می‌کنیم یک بار دیگه با هم تمرین کنیم؛ می‌تونی مسیرت رو هم ادامه بدی.') : session.practice ? sessionIsBaseline ? uiText('نتیجهٔ این پنج تمرین جدا از بازی اصلی در اطلاعات کاربر نگهداری می‌شود. پیشنهاد سطح اولیه براساس همین تمرین‌هاست.') : uiText('پنج تمرین رو انجام دادی. هر وقت آماده بودی، می‌تونی ماجراجویی اصلی رو شروع کنی.') : !result.completed ? result.hits===result.maxScore?uiText('همهٔ وسایل را پیدا کردی! دفعهٔ بعد، پیش از پایان زمان دکمهٔ حرکت را بزن.'):uiText('زمان تمام شد؛ در مرور پایین، نیازهای باقی‌ماندهٔ سفر را بشناس و دوباره امتحان کن.') : game.kind==='adventure' ? session.mission.success : uiText('مهم‌ترین بخشش رو انجام دادی: با دقت بازی کردی. آمادهٔ یک چالش دیگه‌ای؟');
-  page(lt`<section class="result-card">${game.id==='hunt'&&!session.practice?huntOutcomeArt(session):game.id==='stroop'&&!session.practice?stroopOutcomeArt(session):game.id==='nback'&&!session.practice?memoryOutcomeArt(session):game.id==='search'&&!session.practice?searchOutcomeArt(session):game.id==='traffic'&&!session.practice?trafficOutcome(trafficProgress(session),session):game.kind==='adventure'&&!session.practice?missionOutcomeArt(game.id,result.completed):trophyArt()}<div class="eyebrow">${session.practice?uiText('۵ تمرین آموزشی'):uiText('پایان بازی')} <span>·</span> ${game.title}</div><h1>${title}</h1><p class="result-caption">${caption}</p>${!session.practice?lt`<div class="result-stars" aria-label="${fa(stars)} ستاره از ۳">${[0,1,2].map(i=>`<span class="${i<stars?'earned':''}">${i<stars?'★':'☆'}</span>`).join('')}</div>`:''}<div class="result-main-score"><b>${fa(result.score)}</b><span>از ${fa(result.maxScore)} ${session.practice?uiText('پاسخ هدف'):uiText('امتیاز')}</span></div><div class="result-stats"><div>${icon('check')}<b>${fa(result.hits)}</b><span>انتخاب هدف درست</span></div><div>${icon('target')}<b>${fa(result.falseSelections)}</b><span>انتخاب اشتباه</span></div><div>${icon('info')}<b>${fa(result.omissions)}</b><span>هدف بدون پاسخ</span></div><div>${icon('clock')}<b>${time(result.durationMs)}</b><span>زمان فعال بازی</span></div><div>${icon('check')}<b>${fa(result.longestStreak)}</b><span>تصمیم درست متوالی</span></div>${game.kind==='reaction'?lt`<div>${icon('pause')}<b>${fa(result.correctRejections)}</b><span>خودداری درست از پاسخ</span></div>`:''}${result.meanReactionMs!==null?`<div>${icon('spark')}<b>${fa(result.meanReactionMs)} <small>ms</small></b><span>${result.reactionMeasure==='decision-interval'?uiText('میانگین زمان انتخاب درست'):uiText('میانگین واکنش درست')}</span></div>`:''}</div>${stroopScorecard(session)}${learningRecap(session)}${game.kind==='reaction'?uiText('<p class="score-note">امتیاز = هدف‌های درست، منهای انتخاب‌های اشتباه؛ حداقل صفر.</p>'):''}${!session.practice || sessionIsBaseline?lt`<p class="local-note">${icon('check')} در حال ثبت نتیجه در سرور مرکز…</p>`:''}<div class="result-actions"></div></section>`, 'result-main');
+  page(lt`<section class="result-card">${game.id==='hunt'&&!session.practice?huntOutcomeArt(session):game.id==='stroop'&&!session.practice?stroopOutcomeArt(session):game.id==='nback'&&!session.practice?memoryOutcomeArt(session):game.id==='search'&&!session.practice?searchOutcomeArt(session):game.id==='traffic'&&!session.practice?trafficOutcome(trafficProgress(session),session):game.kind==='adventure'&&!session.practice?missionOutcomeArt(game.id,result.completed):trophyArt()}<div class="eyebrow">${session.practice?uiText('۵ تمرین آموزشی'):uiText('پایان بازی')} <span>·</span> ${game.title}</div><h1>${title}</h1><p class="result-caption">${caption}</p>${!session.practice?lt`<div class="result-stars" aria-label="${fa(stars)} ستاره از ۳">${[0,1,2].map(i=>`<span class="${i<stars?'earned':''}">${i<stars?'★':'☆'}</span>`).join('')}</div>`:''}<div class="result-main-score"><b>${fa(result.score)}</b><span>از ${fa(result.maxScore)} ${session.practice?uiText('پاسخ هدف'):uiText('امتیاز')}</span></div><div class="result-stats"><div>${icon('check')}<b>${fa(result.hits)}</b><span>انتخاب هدف درست</span></div><div>${icon('target')}<b>${fa(result.falseSelections)}</b><span>انتخاب اشتباه</span></div><div>${icon('info')}<b>${fa(result.omissions)}</b><span>هدف بدون پاسخ</span></div><div>${icon('clock')}<b>${time(result.durationMs)}</b><span>زمان فعال بازی</span></div><div>${icon('check')}<b>${fa(result.longestStreak)}</b><span>تصمیم درست متوالی</span></div>${game.kind==='reaction'?lt`<div>${icon('pause')}<b>${fa(result.correctRejections)}</b><span>خودداری درست از پاسخ</span></div>`:''}${result.meanReactionMs!==null?`<div>${icon('spark')}<b>${fa(result.meanReactionMs)} <small>ms</small></b><span>${result.reactionMeasure==='decision-interval'?uiText('میانگین زمان انتخاب درست'):uiText('میانگین واکنش درست')}</span></div>`:''}</div>${stroopScorecard(session)}${learningRecap(session)}${game.kind==='reaction'?uiText('<p class="score-note">امتیاز = هدف‌های درست، منهای انتخاب‌های اشتباه؛ حداقل صفر.</p>'):''}${!session.practice || sessionIsBaseline?lt`<p class="local-note" role="status">${icon('check')} در حال ثبت نتیجه در سرور مرکز…</p>`:''}<div class="result-actions"></div></section>`, 'result-main');
   if (!session.practice || sessionIsBaseline) {
     const note = document.querySelector('.local-note');
     note.innerHTML=lt`${icon('clock')} در حال ثبت نتیجه در سرور مرکز…`;
@@ -599,7 +605,7 @@ function finish({renderOnly=false}={}) {
     if (Number.isFinite(best?.score)) document.querySelector('.result-main-score').insertAdjacentHTML('afterend', lt`<p class="best-score">${icon('trophy')} بهترین امتیاز تو در سطح ${LEVELS[result.level].label}: <b>${fa(best.score)} از ${fa(best.maxScore)}</b></p>`);
   }
   if(result.variant && result.variant!=='standard')document.querySelector('.result-caption').insertAdjacentHTML('afterend',`<span class="variant-note">${variantLabel(result.variant)}</span>`);
-  document.querySelector('.result-actions').insertAdjacentHTML('beforebegin', lt`<div class="level-recommendation"><b>سطح پیشنهادی ${sessionIsBaseline?uiText('برای شروع'):uiText('برای نوبت بعد')}: ${LEVELS[recommendation.level].label}</b><p>${recommendation.reason}</p><button class="text-button" data-action="recommended-level" data-level="${recommendation.level}">انتخاب سطح و دیدن راهنما ←</button></div>`);
+  if(!remoteRun?.settings.promotionCriteria)document.querySelector('.result-actions').insertAdjacentHTML('beforebegin', lt`<div class="level-recommendation"><b>سطح پیشنهادی ${sessionIsBaseline?uiText('برای شروع'):uiText('برای نوبت بعد')}: ${LEVELS[recommendation.level].label}</b><p>${recommendation.reason}</p><button class="text-button" data-action="recommended-level" data-level="${recommendation.level}">انتخاب سطح و دیدن راهنما ←</button></div>`);
   if(morePractice)document.querySelector('.result-learning')?.setAttribute('open','');
   renderResultActions();
   if(currentUser.role!=='admin')document.querySelector('.level-recommendation button')?.remove();
@@ -901,6 +907,7 @@ async function submitForm(form){
 }
 async function processForm(form){
   const values=Object.fromEntries([...form.querySelectorAll('[name]')].map(el=>[el.name||el.getAttribute('name'),el.value]));
+  if(form.dataset.promotionCriteria)return savePromotionCriteria(form,values);
   if(form.id==='training-profile-form')return saveTrainingProfile(form,values);
   if(form.id==='play-quota-form')return savePlayQuota(form,{limitMinutes:Number(values.limitMinutes)});
   if(form.id==='login-form'){
@@ -939,7 +946,7 @@ async function processForm(form){
     const view={version:viewVersion,userId:currentUser.id,role:currentUser.role},childId=clients.activeId,custom=values.level.startsWith('profile:');
     try{
       const data=await request(`/children/${childId}/difficulty`,{method:'PATCH',body:{...policyOptions(values.gameId,values.variant),mode:custom?'fixed':values.mode,level:custom?undefined:values.level,trainingProfileId:custom?values.level.slice(8):null,expectedRevision:Number(form.dataset.revision||0)}});
-      if(data.setting){const row=data.setting,setting={gameId:row.game_id??row.gameId,variant:row.variant,protocolVersion:row.protocol??row.protocolVersion,mode:row.mode,level:row.level,revision:row.revision,trainingProfileId:row.trainingProfileId,trainingProfile:row.trainingProfile};clients.difficulties=clients.difficulties.filter(d=>d.gameId!==setting.gameId||d.variant!==setting.variant||d.protocolVersion!==setting.protocolVersion);clients.difficulties.push(setting);form.dataset.revision=String(setting.revision);}
+      if(data.setting){const row=data.setting,setting={gameId:row.game_id??row.gameId,variant:row.variant,protocolVersion:row.protocol??row.protocolVersion,mode:row.mode,level:row.level,assigned:row.assigned,revision:row.revision,trainingProfileId:row.trainingProfileId,trainingProfile:row.trainingProfile};clients.difficulties=clients.difficulties.filter(d=>d.gameId!==setting.gameId||d.variant!==setting.variant||d.protocolVersion!==setting.protocolVersion);clients.difficulties.push(setting);form.dataset.revision=String(setting.revision);}
       acknowledgeForm(form);if(!currentView(view))return false;notify(uiText('تنظیم سطح برای جلسهٔ بعد ذخیره شد.'));
       try{if(!await refreshClients(view))return;syncPolicyControls(false);await loadProfileAssignmentSummary();}catch(error){if(currentUser?.id===view.userId)refreshFailure(error);}
     }catch(error){if(form.isConnected&&currentView(view))document.querySelector('#policy-profile-error').textContent=error.message;throw error;}return;
@@ -972,7 +979,12 @@ async function refreshFilteredReport(){
 }
 async function changeInput(event){
   if(event.target.matches('[data-locale-select]'))return changeLanguage(event.target);
-  if(event.target.id==='policy-level'){syncProfileChoice(true);return;}
+  if(event.target.id==='policy-level'){
+    const form=event.target.form;
+    if(!event.target.value.startsWith('profile:'))form.elements.mode.value=form.policyModeChoice||'progressive';
+    syncProfileChoice(true);return;
+  }
+  if(event.target.id==='policy-mode'){event.target.form.policyModeChoice=event.target.value;return;}
   if(event.target.matches('[data-birth-part]'))return syncBirthDate(event.target.closest('[data-birth-date]'));
   if(event.target.matches('[data-audit-date-part]'))return syncAuditDate(event.target.closest('[data-audit-date]'));
   if(['new-user-role','new-user-method','new-user-child'].includes(event.target.id))return syncCreateControls();
@@ -1017,6 +1029,17 @@ async function handleAction(event) {
   if(action==='admin-menu')return toggleAdminMenu();
   if(action==='admin-users')return adminUsers();
   if(action==='admin-game-settings')return gameSettings();
+  if(action==='reload-promotion-criteria'){
+    const form=button.closest('form');
+    if(!form)return loadPromotionCriteria();
+    const criteria=form.latestPromotionCriteria;
+    form.elements.minimumAccuracy.value=criteria.minimumAccuracy;
+    form.elements.minimumRecall.value=criteria.minimumRecall;
+    form.dataset.revision=String(criteria.revision);
+    navigationGuard.acknowledge(form,formTracker.capture(form));
+    form.querySelector('[role=alert]').replaceChildren();
+    return;
+  }
   if(action==='admin-invitations')return adminInvitations();
   if(action==='admin-audit')return showAudit(false);
   if(action==='audit-page'){auditState.page=Number(button.dataset.page);return showAudit();}
@@ -1093,7 +1116,7 @@ async function handleAction(event) {
   if(action==='print-report') return printReport();
   if(action==='export-profile') return exportProfile();
   if(action==='export-trials') return exportTrials();
-  if(action==='recommended-level') { if(currentUser.role!=='admin')return;guideState=null;selectedLevel=button.dataset.level;await request(`/children/${clients.activeId}/difficulty`,{method:'PATCH',body:{...gameOptions(),mode:'fixed',level:selectedLevel}});return detail(selectedGame); }
+  if(action==='recommended-level') { if(currentUser.role!=='admin')return;guideState=null;selectedLevel=button.dataset.level;await request(`/children/${clients.activeId}/difficulty`,{method:'PATCH',body:{...gameOptions(),mode:'progressive',level:selectedLevel}});return detail(selectedGame); }
   if(action==='baseline') return start(true,true);
   if(action==='games') { if(route!=='home') home(); requestAnimationFrame(()=>document.querySelector('#games')?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'})); return; }
   if(action==='about') return about();
@@ -1102,7 +1125,7 @@ async function handleAction(event) {
   if(action==='open') return detail(button.dataset.game);
   if(action==='detail') return detail(selectedGame);
   if(action==='filter') { filter=button.dataset.filter; document.querySelectorAll('.filter').forEach(node=>{ const selected=node.dataset.filter===filter; node.classList.toggle('selected',selected);node.setAttribute('aria-pressed',String(selected)); }); document.querySelector('#game-grid').innerHTML=gameCards(); platformMotion.sync(app); return; }
-  if(action==='level'&&LEVELS[button.dataset.level]) { if(guideState||currentUser.role!=='admin')return;selectedLevel=button.dataset.level;if(clients.activeId){await request(`/children/${clients.activeId}/difficulty`,{method:'PATCH',body:{...gameOptions(),mode:'fixed',level:selectedLevel}});}return detail(selectedGame,false); }
+  if(action==='level'&&LEVELS[button.dataset.level]) { if(guideState||currentUser.role!=='admin')return;selectedLevel=button.dataset.level;if(clients.activeId){await request(`/children/${clients.activeId}/difficulty`,{method:'PATCH',body:{...gameOptions(),mode:'progressive',level:selectedLevel}});}return detail(selectedGame,false); }
   if(action==='theme'&&THEMES[button.dataset.theme]) { selectedTheme=button.dataset.theme; document.querySelectorAll('[data-action="theme"]').forEach(node=>{ const selected=node.dataset.theme===selectedTheme;node.classList.toggle('selected',selected);node.setAttribute('aria-pressed',String(selected)); }); return detail(selectedGame,false); }
   if(action==='hunt-mode'&&['standard','divided'].includes(button.dataset.mode)) { selectedHuntMode=button.dataset.mode;document.querySelectorAll('.hunt-mode').forEach(node=>{const selected=node.dataset.mode===selectedHuntMode;node.classList.toggle('selected',selected);node.setAttribute('aria-pressed',String(selected));});return detail(selectedGame,false); }
   if(action==='traffic-mode') { selectedTrafficMode=button.dataset.mode==='signs'?'signs':'circles'; return detail(selectedGame,false); }
@@ -1111,7 +1134,7 @@ async function handleAction(event) {
   if(action==='search-layout'&&['grid','scattered'].includes(button.dataset.layout)) { selectedLayout=button.dataset.layout;document.querySelectorAll('.layout-button').forEach(node=>{const selected=node.dataset.layout===selectedLayout;node.classList.toggle('selected',selected);node.setAttribute('aria-pressed',String(selected));});return detail(selectedGame,false); }
   if(action==='practice') return start(true);
   if(action==='repeat-practice'&&route==='result'&&engine?.practice)return start(true,false,sessionOptions);
-  if(action==='main-game'||action==='replay') return start(false);
+  if(action==='main-game'||action==='replay'||action==='next-level') return start(false);
   if(action==='pause') return pause();
   if(action==='restart') return start(engine?.practice ?? false,sessionIsBaseline,repeatingPractice?sessionOptions:null);
   if(route!=='play'||!engine||modal.open) return;
@@ -1175,6 +1198,7 @@ window.addEventListener('pagehide',event=>{
 window.addEventListener('orientationchange',()=>{if(route==='play'&&engine&&(!engine.paused||engine.transitionClock||playPhase==='countdown')&&!modal.open)pause();});
 function gameOptions(){
  const options={gameId:selectedGame,locale:getLocale(),experienceVersion:EXPERIENCE_VERSION,clientExperienceVersion:EXPERIENCE_VERSION,view:'panel',level:selectedLevel,theme:selectedTheme,material:selectedMaterial,layout:selectedLayout,trafficMode:selectedTrafficMode,targetCount:selectedGame==='search'?(selectedSearchMode==='dual'?2:1):(selectedHuntMode==='divided'?2:1)};
+ if(selectedGame==='search'&&selectedMaterial!=='letters')Object.assign(options,{clientSearchStimulusVersion:SEARCH_SHAPE_VERSION,stimulusVersion:SEARCH_SHAPE_VERSION});
  const key=timingIdentity({...options,variant:currentVariant()}),cached=clients.gameTimings;
  if(cached?.childId===clients.activeId&&['gameId','variant','timingFamily'].every(field=>cached.identity[field]===key[field])){options.timing={...cached.levels.find(row=>row.level===selectedLevel).timing};if(cached.trainingProfile)options.trainingProfile={...cached.trainingProfile};}
  return options;
@@ -1321,7 +1345,12 @@ function renderSaveStatus(){
   const message=pendingSave.error.code==='NETWORK_ERROR'?uiText('اتصال به مرکز برقرار نشد. اینترنت را بررسی کنید و دوباره تلاش کنید.'):uiText(pendingSave.error.message);
   note.innerHTML=lt`<span>${icon('info')} نتیجه هنوز ذخیره نشده: ${esc(message)} تا وقتی این صفحه باز است، نتیجه نگه داشته می‌شود.</span><button class="button subtle" data-action="retry-save">تلاش دوباره برای ثبت</button><button class="text-button" data-action="reauth">ورود با حسابی که بازی را انجام داده</button>`;
  }else if(pendingSave)note.innerHTML=lt`${icon('clock')} در حال ثبت نتیجه در سرور مرکز…`;
- else if(completedRecord)note.innerHTML=lt`${icon('check')} نتیجه ذخیره شد.`;
+ else if(completedRecord){
+  const promotion=completedRecord.promotion;
+  note.innerHTML=promotion
+    ? lt`${icon('check')} نتیجه ذخیره شد. آفرین! به سطح ${LEVELS[promotion.to].label} رسیدی.`
+    : lt`${icon('check')} نتیجه ذخیره شد.`;
+ }
 }
 async function persistPending(){
   const pending=pendingSave;if(!pending||pending.saving)return;
@@ -1333,7 +1362,7 @@ async function persistPending(){
     return;
   }
   // The completion acknowledgement is authoritative even if the following refresh fails.
-  sessionRecordId=data.record.id;completedRecord=data.record;pendingSave=null;if(data.panelSummary)clients.panelSummary=data.panelSummary;
+  sessionRecordId=data.record.id;completedRecord={...data.record,promotion:data.promotion};pendingSave=null;if(data.panelSummary)clients.panelSummary=data.panelSummary;
   const index=clients.records.findIndex(record=>record.id===data.record.id);if(index<0)clients.records.push(data.record);else clients.records[index]=data.record;
   renderSaveStatus();const note=document.querySelector('.local-note');
   renderResultActions();
@@ -1357,7 +1386,38 @@ async function account(){
 async function gameSettings(){
  if(currentUser?.role!=='admin')return home();if(currentUser.passwordChangeRequired)return forcedPassword();
  beginView();inspectedUserId=null;guideState=null;engine=null;route='game-settings';setHash('#admin/game-settings');if(modal.open)modal.close();document.title=uiText('تنظیمات بازی‌ها — حواس');
- page(gameSettingsView(),'content-main admin-main');await loadTrainingProfiles();
+ page(gameSettingsView(),'content-main admin-main');await Promise.all([loadTrainingProfiles(),loadPromotionCriteria()]);
+}
+async function loadPromotionCriteria(){
+ const holder=document.querySelector('#promotion-criteria-list');if(!holder||currentUser?.role!=='admin')return;
+ const view={version:viewVersion,userId:currentUser.id,role:currentUser.role},attempt={};holder.fetchAttempt=attempt;
+ const valid=()=>currentView(view)&&holder.isConnected&&holder.fetchAttempt===attempt;
+ try{
+  const data=await viewRequest(view,'/admin/promotion-criteria');if(!valid()||!data)return;
+  holder.innerHTML=promotionCriteriaForms(data.criteria);navigationGuard.sync();
+ }catch(error){
+  if(!valid())return;
+  holder.innerHTML=lt`<div><p class="form-error" role="alert">${esc(error.message)}</p><button class="button subtle" type="button" data-action="reload-promotion-criteria">دریافت دوبارهٔ اطلاعات</button></div>`;
+  if(error.status===401||error.code==='PASSWORD_CHANGE_REQUIRED')throw error;
+ }
+}
+async function savePromotionCriteria(form,values){
+ const feedback=form.querySelector('[role=status]'),errorNote=form.querySelector('[role=alert]');
+ feedback.textContent='';errorNote.replaceChildren();
+ const body={minimumAccuracy:Number(values.minimumAccuracy),minimumRecall:Number(values.minimumRecall),expectedRevision:Number(form.dataset.revision)};
+ try{
+  const {criteria}=await request(`/admin/promotion-criteria/${encodeURIComponent(form.dataset.promotionCriteria)}`,{method:'PATCH',body});
+  form.dataset.revision=String(criteria.revision);
+  feedback.textContent=uiText('معیار قبولی ذخیره شد.');
+ }catch(error){
+  if(error.status===401||error.code==='PASSWORD_CHANGE_REQUIRED')throw error;
+  errorNote.textContent=error.message;
+  if(error.code==='EDIT_CONFLICT'&&error.details?.current){
+   form.latestPromotionCriteria=error.details.current;
+   errorNote.insertAdjacentHTML('beforeend',uiText(' <button class="text-button" type="button" data-action="reload-promotion-criteria">دریافت دوبارهٔ اطلاعات</button>'));
+  }
+  return false;
+ }
 }
 async function adminUsers(){
  if(currentUser?.role!=='admin')return home();const view=beginView(),query=new URLSearchParams({...adminState,pageSize:20});const data=await viewRequest(view,`/users?${query}`);if(!currentView(view))return;
@@ -1491,7 +1551,9 @@ function syncPolicyControls(reset=true){
  if(reset)form.elements.variant.innerHTML=(policyVariants[game]||['standard']).map(v=>`<option value="${v}">${variantLabel(v)}</option>`).join('');
  const setting=clients.difficulties.find(d=>d.gameId===game&&d.variant===form.elements.variant.value&&d.protocolVersion===GAME_PROTOCOLS[game]);
  form.elements.level.innerHTML=profileAssignmentOptions(clients.trainingProfiles||[],setting?.trainingProfile);
- form.elements.mode.value=setting?.mode||'adaptive';form.elements.level.value=setting?.trainingProfileId?`profile:${setting.trainingProfileId}`:setting?.level||'easy';form.dataset.revision=String(setting?.revision||0);
+ form.elements.mode.value=setting?.mode==='adaptive'&&setting.assigned===false?'progressive':setting?.mode||'progressive';
+ form.elements.level.value=setting?.trainingProfileId?`profile:${setting.trainingProfileId}`:setting?.level||'easy';form.dataset.revision=String(setting?.revision||0);
+ form.policyModeChoice=null;
  form.policySelection={gameId:game,variant:form.elements.variant.value};form.policyValues={level:form.elements.level.value,mode:form.elements.mode.value};
  syncProfileChoice();void loadProfileAssignmentSummary().catch(showError);
 }

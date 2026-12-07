@@ -4,7 +4,7 @@ const fields=form=>[...form.querySelectorAll('input,textarea,select')];
 const fieldKey=(node,index)=>node.name||node.getAttribute('data-birth-part')||String(index);
 export function createNavigationGuard({document,tracker,identity,prepareDraft=()=>{},onSaveError=()=>{}}){
  let known=new WeakMap(),drafts=new Map(),asking=null,cancelPending=null;
- const forms=()=>[...document.querySelectorAll('form')].filter(form=>guardedIds.has(form.id));
+ const forms=()=>[...document.querySelectorAll('form')].filter(form=>guardedIds.has(form.id)||form.hasAttribute('data-promotion-criteria'));
  const dirty=form=>form.dataset.acknowledged!=='true'&&tracker.isDirty(form);
  function sync(){
   for(const form of forms())if(!known.has(form)){

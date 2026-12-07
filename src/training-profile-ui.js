@@ -7,7 +7,16 @@ import {variantLabel} from './client-ui.js';
 import {escapeHTML as esc} from './core/clients.js';
 
 export function gameSettingsView(){
- return lt`<div class="dashboard-heading"><div><span class="section-kicker">مدیریت تمرین</span><h1>تنظیمات بازی‌ها</h1><p>سطح و زمان‌بندی هفت بازی را در پروفایل‌های تمرین تنظیم کنید.</p></div><button class="button subtle" data-action="admin-users">تنظیم تمرین کاربران</button></div>${trainingProfilesShell()}<div id="account-status" class="status-message" role="status" hidden></div>`;
+ return lt`<div class="dashboard-heading"><div><span class="section-kicker">مدیریت تمرین</span><h1>تنظیمات بازی‌ها</h1><p>سطح، زمان‌بندی و معیار قبولی هر بازی را تنظیم کنید.</p></div><button class="button subtle" data-action="admin-users">تنظیم تمرین کاربران</button></div>${trainingProfilesShell()}<section class="surface promotion-criteria" aria-labelledby="promotion-criteria-title"><h2 id="promotion-criteria-title">معیار قبولی</h2><p>برای ارتقای خودکار، کودک باید در یک جلسهٔ کامل بازی اصلی به هر دو حد برسد. پیش‌فرض دقت ۹۰٪ و کشف هدف‌ها ۸۵٪ است. تغییرات از جلسهٔ بعد اعمال می‌شوند.</p><div id="promotion-criteria-list" class="promotion-criteria-grid"><p role="status">در حال دریافت معیارهای قبولی…</p></div></section><div id="account-status" class="status-message" role="status" hidden></div>`;
+}
+
+export function promotionCriteriaForms(criteria){
+ return criteria.map(({gameId,minimumAccuracy,minimumRecall,revision})=>lt`<form id="promotion-criteria-${gameId}" class="training-profile-card profile-form" data-promotion-criteria="${gameId}" data-revision="${revision}" aria-labelledby="promotion-game-${gameId}">
+  <h3 class="wide" id="promotion-game-${gameId}">${GAME_MAP[gameId].title}</h3>
+  <label>حداقل دقت (٪)<input type="number" inputmode="numeric" name="minimumAccuracy" min="1" max="100" step="1" required dir="ltr" value="${minimumAccuracy}"></label>
+  <label>حداقل کشف هدف‌ها (٪)<input type="number" inputmode="numeric" name="minimumRecall" min="1" max="100" step="1" required dir="ltr" value="${minimumRecall}"></label>
+  <div class="wide"><button class="button subtle" type="submit">ذخیرهٔ معیار</button><p class="form-error" role="alert"></p><p class="creation-help" role="status"></p></div>
+ </form>`).join('');
 }
 
 export function trainingProfilesShell(){

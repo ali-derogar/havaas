@@ -87,6 +87,78 @@ apiTest('server: retries and simultaneous sessions update adaptive difficulty on
  const count=await db.pool.query('SELECT count(*)::int AS n FROM game_sessions WHERE id IN ($1,$2) AND result IS NOT NULL',[a.id,b.id]);assert.equal(count.rows[0].n,2);
  assert.equal((await complete(otherUser,a)).status,404);
 });
+apiTest('server: configurable promotion applies once to a completed child session at the assigned level',async()=>{
+ const child=seed.children[0].id,path=`/children/${child}/difficulty`,criteriaPath='/admin/promotion-criteria';
+ const variant={gameId:'search',layout:'scattered',targetCount:2,clientSearchStimulusVersion:10};
+ const assign=(level,mode='progressive')=>admin.call(path,{method:'PATCH',body:{...variant,level,mode}});
+ const reassign=async(level,mode)=>assert.equal((await assign(level,mode)).status,200);
+ const difficulty=async()=>(await user.call(path)).data.settings.find(row=>row.gameId==='search'&&row.variant==='scattered-dual');
+ const criteria=(await admin.call(criteriaPath)).data.criteria;
+ assert.equal(criteria.length,7);
+ assert.ok(criteria.every(row=>row.minimumAccuracy===90&&row.minimumRecall===85));
+ const original=criteria.find(row=>row.gameId==='search');
+ const setCriteria=(minimumAccuracy,minimumRecall,expectedRevision)=>admin.call(`${criteriaPath}/search`,{method:'PATCH',body:{minimumAccuracy,minimumRecall,expectedRevision}});
+ assert.equal((await user.call(criteriaPath)).status,403);
+ assert.equal((await user.call(`${criteriaPath}/search`,{method:'PATCH',body:{...original,expectedRevision:original.revision}})).status,403);
+ assert.equal((await setCriteria(0,100,original.revision)).status,400);
+ assert.equal((await setCriteria(90,100.5,original.revision)).status,400);
+ const configured=await setCriteria(90,90,original.revision);
+ assert.equal(configured.status,200);
+ assert.equal((await setCriteria(90,91,original.revision)).status,409);
+ assert.equal((await setCriteria(90,90,configured.data.criteria.revision)).data.criteria.revision,configured.data.criteria.revision);
+
+ await reassign('easy');
+ const baseline=await start(user,'search','baseline',variant);
+ assert.equal(baseline.settings.stimulusVersion,10);
+ assert.equal(baseline.settings.promotionCriteria,undefined);
+ assert.equal((await complete(user,baseline)).data.promotion,undefined);
+ const adminRun=await start(admin,'search','training',variant);
+ assert.equal((await complete(admin,adminRun)).data.promotion,undefined);
+ assert.equal((await difficulty()).level,'easy');
+
+ const exact=await start(user,'search','training',variant);
+ assert.deepEqual(exact.settings.promotionCriteria,{minimumAccuracy:90,minimumRecall:90});
+ const updated=await setCriteria(90,91,configured.data.criteria.revision);
+ assert.equal(updated.status,200);
+ const failRecall=await start(user,'search','training',variant);
+ const failed=await complete(user,failRecall,playSession(failRecall,{skipSearchRounds:1}));
+ assert.equal(failed.status,200);
+ assert.equal(failed.data.record.result.hits,18);
+ assert.equal(failed.data.promotion,undefined);
+ const failAccuracy=await start(user,'search','training',variant);
+ const inaccurate=await complete(user,failAccuracy,playSession(failAccuracy,{wrong:true}));
+ assert.equal(inaccurate.status,200);
+ assert.equal(inaccurate.data.record.result.hits,20);
+ assert.equal(inaccurate.data.promotion,undefined);
+ assert.equal((await difficulty()).level,'easy');
+ const before=await difficulty(),neighbor=(await user.call(path)).data.settings.find(row=>row.gameId==='search'&&row.variant==='standard');
+ const outcomes=playSession(exact,{skipSearchRounds:1});
+ for(const saved of await Promise.all([complete(user,exact,outcomes),complete(user,exact,outcomes)])){
+  assert.equal(saved.status,200);
+  assert.deepEqual(saved.data.promotion,{from:'easy',to:'medium'});
+  assert.equal(saved.data.record.result.level,'easy');
+ }
+ assert.equal((await difficulty()).revision,before.revision+1);
+ assert.deepEqual((await user.call(path)).data.settings.find(row=>row.gameId==='search'&&row.variant==='standard'),neighbor);
+ const stale=await start(user,'search','training',variant);
+ assert.equal(stale.settings.level,'medium');
+ await reassign('easy','fixed');
+ assert.equal((await complete(user,stale)).data.promotion,undefined);
+ assert.equal((await difficulty()).level,'easy');
+ const fixed=await start(user,'search','training',variant);
+ assert.equal((await complete(user,fixed)).data.promotion,undefined);
+
+ await reassign('medium');
+ const competing=await start(user,'search','training',variant),medium=await start(user,'search','training',variant);
+ const results=await Promise.all([complete(user,competing),complete(user,medium)]);
+ assert.ok(results.every(result=>result.status===200));
+ assert.deepEqual(results.flatMap(result=>result.data.promotion?[result.data.promotion]:[]),[{from:'medium',to:'hard'}]);
+ const hard=await start(user,'search','training',variant);
+ assert.equal(hard.settings.level,'hard');
+ assert.equal((await complete(user,hard)).data.promotion,undefined);
+ assert.equal((await difficulty()).level,'hard');
+ assert.equal((await setCriteria(90,85,updated.data.criteria.revision)).status,200);
+});
 apiTest('server: invalid response traces do not save or change difficulty',async()=>{
  const run=await start(user,'hunt','training'),payload=playSession(run);payload.outcomes.pop();assert.equal((await complete(user,run,payload)).status,400);
  assert.equal((await db.pool.query('SELECT result FROM game_sessions WHERE id=$1',[run.id])).rows[0].result,null);

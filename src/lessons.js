@@ -28,7 +28,7 @@ export function createLesson(gameId, { level='easy', material='shapes', theme='s
       explanation:expected?uiText('شکل، رنگ و علامت با یکی از نمونه‌های هدف یکسان‌اند؛ پاسخ بده.'):uiText('رنگ و شکل شبیه هدف‌اند، اما نقطهٔ اضافه دارد؛ این محرک مزاحم است.')})));
   }
   if(gameId==='search'){
-    const letter=material==='letters',name=letter?'letter-F':'star',other=letter?'letter-P':'diamond';
+    const letter=material==='letters',name=letter?'letter-F':'search-little-dragon',other=letter?'letter-P':'search-hot-air-balloon';
     const firstDetail=letter?(level==='hard'?4:1):level==='hard'?10:level==='medium'?4:1,secondDetail=letter?(level==='hard'?6:2):level==='hard'?11:level==='medium'?5:2;
     const samples=[shape(name,'blue',firstDetail),...(targetCount===2?[shape(other,'purple',secondDetail)]:[])];
     return [0,1].map(index=>({kind:'search',memorize:index===1,title:index?uiText('حالا از حافظه کمک بگیر'):uiText('جزئیات، سرنخ تو هستند'),

@@ -3,7 +3,7 @@ import {createStimulusPlan} from '../src/stimulus-plan.js';
 import {trafficJourney} from '../src/games/traffic.js';
 import { GAME_MAP, GAME_PROTOCOLS, PROTOCOL, EXPERIENCE_VERSION } from '../src/config.js';
 import { FACTORIES } from '../src/games/index.js';
-import { generateSearch } from '../src/games/search.js';
+import { FIRST_SEARCH_SHAPE_VERSION, SEARCH_SHAPE_VERSION } from '../src/search-shapes.js';
 import { seededRandom } from '../src/core/random.js';
 import { Session } from '../src/core/session.js';
 import { requireValue as check } from './security.js';
@@ -13,7 +13,12 @@ export function normalizeSettings(input={}, {experienceVersion=EXPERIENCE_VERSIO
   const options={gameId:input.gameId,level:'easy',theme:['star','shape','fish','butterfly','bird'].includes(input.theme)?input.theme:'star',material:['shapes','letters','numbers','toys'].includes(input.material)?input.material:'shapes',layout:input.layout==='scattered'?'scattered':'grid',trafficMode:input.trafficMode==='signs'?'signs':'circles',targetCount:input.targetCount===2?2:1};
   check(input.locale===undefined||['fa','en'].includes(input.locale),uiText('زبان معتبر نیست.'),400,'INVALID_LOCALE');
   options.locale=input.locale||'fa';options.experienceVersion=experienceVersion;options.stimulusVersion=experienceVersion>=4?9:8;
-  if(options.gameId==='search')options.pacedRounds=experienceVersion===1;
+  if(options.gameId==='search'){
+    options.pacedRounds=experienceVersion===1;
+    if(options.material!=='letters'&&experienceVersion>=4&&[FIRST_SEARCH_SHAPE_VERSION,SEARCH_SHAPE_VERSION].includes(input.clientSearchStimulusVersion)){
+      options.stimulusVersion=input.clientSearchStimulusVersion;
+    }
+  }
   const sample=FACTORIES[options.gameId]({...options,practice:true,now:()=>0,random:seededRandom(0)});
   return {...options,variant:sample.variant,protocolVersion:GAME_PROTOCOLS[options.gameId],stimulusVersion:sample.stimulusVersion||1};
 }
@@ -26,8 +31,7 @@ export function canonicalResult(run,payload) {
   const records=[],chosen=new Map(),found=new Map();let previous=0,searchRound=1,roundStartedAt=0,wrongItems=0;
   // Engine timestamps are rounded to milliseconds; allow only rounding error.
   const tolerance=2;
-  const boards=game.kind==='search'?Array(engine.total):null;
-  if(boards){const random=seededRandom(settings.seed);for(let i=0;i<engine.total;i++)boards[i]=generateSearch(settings.level,random,settings.layout,settings.material,settings.targetCount,settings.stimulusVersion,engine.stimulusPlan?.colorsByPhase[i]?.[0]);}
+  const boards=game.kind==='search'?Array.from({length:engine.total},(_,index)=>index===0?engine.current:engine.drawBoard(index)):null;
   const trials=game.kind==='reaction'?engine.trials.filter(t=>t.scored!==false):null;
   if(trials){check(payload.outcomes.length===trials.length,uiText('تعداد پاسخ‌ها با پروتکل جلسه یکسان نیست.'));check(payload.durationMs+tolerance>=engine.trials.length*engine.intervalMs,uiText('زمان جلسه از زمان پروتکل کوتاه‌تر است.'));}
   const clearEvents=Array.isArray(payload.events)?payload.events:[];const cleared=new Map();let departedAt=null;

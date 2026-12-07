@@ -4,6 +4,7 @@ import { COLORS, COLOR_NAMES } from './config.js';
 import { arkBoatArt, arkOutcomeArt } from './ark-art.js';
 import { spaceShipArt, spaceOutcomeArt } from './space-art.js';
 import { memoryToyBody } from './nback-stimuli.js';
+import { searchShapeBody } from './search-shapes.js';
 
 const ink = '#34443d';
 const svg = (body, viewBox = '0 0 64 64', cls = '') => `<svg class="${cls}" viewBox="${viewBox}" xmlns="http://www.w3.org/2000/svg" fill="none" aria-hidden="true">${body}</svg>`;
@@ -63,6 +64,8 @@ export function huntBackground(kind,theme='star') {
 export function symbol(stimulus, cls = '') {
   const { shape = 'star', color = 'blue', detail = 0, word } = stimulus;
   const fill = COLORS[color] || color;
+  const sticker = searchShapeBody(shape, fill, detail);
+  if (sticker) return svg(sticker, '-2 -2 68 68', `symbol ${cls}`);
   if (shape === 'word') return `<span class="word-stimulus ${cls}" style="color:${fill}">${colorName(word,stimulus.locale)}</span>`;
   if (shape.startsWith('digit-')) return svg(`<text x="32" y="48" text-anchor="middle" font-size="48" font-weight="750" fill="${fill}">${shape.slice(6)}</text>`, '0 0 64 64', `symbol ${cls}`);
   if (shape.startsWith('toy-')) { const toy=memoryToyBody(shape.slice(4));return toy?svg(toy,'0 0 64 64',`symbol ${cls}`):equipment(shape.slice(4)).replace(/class="equipment[^"]*"/, `class="symbol ${cls}"`); }

@@ -30,6 +30,7 @@ import {registerPwa} from './pwa.js';
 import {EXPERIENCE_VERSION} from '../src/config.js';
 import {registerGameTimings,sessionTiming} from './game-timing.js';
 import {createPlayQuota} from './play-quota.js';
+import {registerPromotionCriteria,readPromotionCriteria,promoteLevel} from './level-progression.js';
 
 const PgStore=connectPg(session);
 const role=(req,roles)=>check(roles.includes(req.user.role),uiText('اجازهٔ این عملیات را ندارید.'),403,'FORBIDDEN');
@@ -69,6 +70,7 @@ export function createApp({pool,secret=process.env.SESSION_SECRET,production=pro
   registerAudit(app,pool,role);
   registerGameTimings(app,pool,{role,childAccess});
   registerTrainingProfiles(app,pool,{role});
+  registerPromotionCriteria(app,pool,role);
   app.get('/api/children',async(req,res)=>{
     if(req.query.view==='panel'){
       role(req,['admin']);const {page,pageSize}=pagination(req.query),unassigned=req.query.owner==='unassigned';
@@ -128,10 +130,9 @@ export function createApp({pool,secret=process.env.SESSION_SECRET,production=pro
     const row=await managedTransaction(pool,req,async db=>{
       const current=(await db.query('SELECT * FROM difficulty WHERE child_id=$1 AND game_id=$2 AND variant=$3 AND protocol=$4 FOR UPDATE',[req.params.id,s.gameId,s.variant,s.protocolVersion])).rows[0];
       const selection=await prepareProfileAssignment(db,req,s,current);
-      check(['fixed','adaptive'].includes(selection.mode)&&['easy','medium','hard'].includes(selection.level),uiText('سطح و روش معتبر انتخاب کنید.'));
       return (await db.query(`INSERT INTO difficulty(child_id,game_id,variant,protocol,mode,level,updated_by,training_profile_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
         ON CONFLICT(child_id,game_id,variant,protocol) DO UPDATE SET mode=EXCLUDED.mode,level=EXCLUDED.level,training_profile_id=EXCLUDED.training_profile_id,revision=difficulty.revision+1,updated_by=EXCLUDED.updated_by,updated_at=now()
-        WHERE difficulty.mode IS DISTINCT FROM EXCLUDED.mode OR difficulty.level IS DISTINCT FROM EXCLUDED.level OR difficulty.training_profile_id IS DISTINCT FROM EXCLUDED.training_profile_id OR $9::boolean RETURNING *`,[req.params.id,s.gameId,s.variant,s.protocolVersion,selection.mode,selection.level,req.user.id,selection.id,Boolean(selection.cleared)])).rows[0]||current;
+        WHERE difficulty.mode IS DISTINCT FROM EXCLUDED.mode OR difficulty.level IS DISTINCT FROM EXCLUDED.level OR difficulty.training_profile_id IS DISTINCT FROM EXCLUDED.training_profile_id OR difficulty.updated_by IS NULL OR $9::boolean RETURNING *`,[req.params.id,s.gameId,s.variant,s.protocolVersion,selection.mode,selection.level,req.user.id,selection.id,Boolean(selection.cleared)])).rows[0]||current;
     });const setting=(await difficultySettings(pool,req.params.id)).find(setting=>setting.gameId===s.gameId&&setting.variant===s.variant&&setting.protocolVersion===s.protocolVersion);res.json({setting:{...row,...setting}});
   });
   app.post('/api/children/:id/sessions',async(req,res)=>{
@@ -149,6 +150,10 @@ export function createApp({pool,secret=process.env.SESSION_SECRET,production=pro
       const difficulty=(await db.query('SELECT * FROM difficulty WHERE child_id=$1 AND game_id=$2 AND variant=$3 AND protocol=$4 FOR UPDATE',[req.params.id,s.gameId,s.variant,s.protocolVersion])).rows[0];
       check(kind==='baseline'||clientVersion>=3||!difficulty.training_profile_id,uiText('برای اجرای پروفایل تمرین، برنامه را به‌روزرسانی کنید.'),409,'CLIENT_UPDATE_REQUIRED');
       const settings={...s,level:kind==='baseline'?'easy':difficulty.level,seed:randomBytes(4).readUInt32BE(),practice:kind==='baseline',reviewEnabled:kind==='baseline'};
+      if(quotaRequired&&kind==='training'&&difficulty.mode==='progressive'){
+        const {minimumAccuracy,minimumRecall}=await readPromotionCriteria(db,s.gameId);
+        settings.promotionCriteria={minimumAccuracy,minimumRecall};
+      }
       if(clientVersion>=4){settings.stimulusPlan=createStimulusPlan({...settings,practice:kind==='baseline'});if(s.gameId==='traffic')settings.trafficRouteVersion=1;}
       if(clientVersion>=3)Object.assign(settings,await sessionTiming(db,req.params.id,settings,kind));
       return (await db.query('INSERT INTO game_sessions(id,child_id,actor_id,kind,settings,difficulty_revision,play_quota_required) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[randomUUID(),req.params.id,req.user.id,kind,settings,difficulty.revision,quotaRequired])).rows[0];
@@ -163,9 +168,14 @@ export function createApp({pool,secret=process.env.SESSION_SECRET,production=pro
       if(run.result)return run;
       const result=canonicalResult(run,req.body.result),s=run.settings;
       await playQuota.complete(db,req.user,run,result);
-      await db.query(`UPDATE difficulty SET level=$1,revision=revision+1,updated_at=now() WHERE child_id=$2 AND game_id=$3 AND variant=$4 AND protocol=$5 AND mode='adaptive' AND revision=$6`,[recommendLevel(result).level,run.child_id,s.gameId,s.variant,s.protocolVersion,run.difficulty_revision]);
+      if(req.user.role==='user'&&s.promotionCriteria){
+        const promotion=await promoteLevel(db,run,result,req.user.id);
+        if(promotion)result.levelPromotion=promotion;
+      }else{
+        await db.query(`UPDATE difficulty SET level=$1,revision=revision+1,updated_at=now() WHERE child_id=$2 AND game_id=$3 AND variant=$4 AND protocol=$5 AND mode='adaptive' AND revision=$6`,[recommendLevel(result).level,run.child_id,s.gameId,s.variant,s.protocolVersion,run.difficulty_revision]);
+      }
       return (await db.query('UPDATE game_sessions SET result=$1,finished_at=now() WHERE id=$2 RETURNING *',[result,run.id])).rows[0];
-    });res.json({record:recordDTO(row,req.user),...(req.body.view==='panel'?{panelSummary:await panelSummary(pool,req.params.id,req.get('X-App-Locale')==='en'?'en':'fa'),bestScore:await bestScoreFor(pool,req.params.id,row.result,row.kind)}:{})});
+    });res.json({record:recordDTO(row,req.user),...(row.result.levelPromotion?{promotion:row.result.levelPromotion}:{}),...(req.body.view==='panel'?{panelSummary:await panelSummary(pool,req.params.id,req.get('X-App-Locale')==='en'?'en':'fa'),bestScore:await bestScoreFor(pool,req.params.id,row.result,row.kind)}:{})});
   });
   app.get('/api/children/:id/export',async(req,res)=>{const child=await childAccess(pool,req.user,req.params.id,true),records=(await recordsFor(req)).map(r=>recordDTO(r,req.user));res.attachment('havaas-profile.json').json({version:1,exportedAt:new Date().toISOString(),profile:profileDTO(child,req.user),records});});
   app.get('/api/children/:id/sessions/:sessionId/export',async(req,res)=>{

@@ -17,7 +17,7 @@ export async function readBuiltinProfile(db,level){
   const row=rows.find(row=>row.game_id===entry.gameId&&row.variant===entry.variant&&row.protocol===entry.protocolVersion&&row.timing_family===family);
   if(row?.timing)entry.timings[family]=row.timing;
  }
- return {id:`builtin:${level}`,name:LEVELS[level].label,description:uiText('سطح پیش‌فرض؛ می‌توانید آن را به‌صورت ثابت یا تطبیقی انتخاب کنید'),builtin:true,builtinLevel:level,archived:false,revision:1+rows.reduce((sum,row)=>sum+row.revision,0),settings};
+ return {id:`builtin:${level}`,name:LEVELS[level].label,description:uiText('سطح پیش‌فرض با امکان انتخاب روش ثابت، تطبیقی یا ارتقای خودکار'),builtin:true,builtinLevel:level,archived:false,revision:1+rows.reduce((sum,row)=>sum+row.revision,0),settings};
 }
 export async function readTrainingProfile(db,id){
  if(typeof id==='string'&&id.startsWith('builtin:'))return readBuiltinProfile(db,id.slice(8));
@@ -70,7 +70,7 @@ export function registerTrainingProfiles(app,pool,{role}){
  app.post('/api/admin/training-profiles',save(true));app.patch('/api/admin/training-profiles/:id',save(false));
 }
 export async function difficultySettings(db,childId){
- return (await db.query(`SELECT d.game_id AS "gameId",d.variant,d.protocol AS "protocolVersion",d.mode,d.level,d.revision,d.training_profile_id AS "trainingProfileId",
+ return (await db.query(`SELECT d.game_id AS "gameId",d.variant,d.protocol AS "protocolVersion",d.mode,d.level,d.revision,d.updated_by IS NOT NULL AS assigned,d.training_profile_id AS "trainingProfileId",
  CASE WHEN p.id IS NULL THEN NULL ELSE jsonb_build_object('id',p.id,'name',p.name,'revision',p.revision,'archived',p.archived) END AS "trainingProfile"
  FROM difficulty d LEFT JOIN training_profiles p ON p.id=d.training_profile_id WHERE d.child_id=$1`,[childId])).rows;
 }
@@ -81,14 +81,15 @@ export async function assignedTrainingProfile(db,childId,key){
 }
 export async function prepareProfileAssignment(db,req,key,current){
  const explicit=Object.hasOwn(req.body,'trainingProfileId');
- if(!explicit){check(!current?.training_profile_id,uiText('برای تغییر پروفایل، برنامه را به‌روزرسانی کنید.'),409,'CLIENT_UPDATE_REQUIRED');return {mode:req.body.mode,level:req.body.level,id:null};}
- guardRevision(req.body.expectedRevision,current?.revision||0,current||{},true);
+ if(!explicit)check(!current?.training_profile_id,uiText('برای تغییر پروفایل، برنامه را به‌روزرسانی کنید.'),409,'CLIENT_UPDATE_REQUIRED');
+ if(explicit)guardRevision(req.body.expectedRevision,current?.revision||0,current||{},true);
  let selection={mode:req.body.mode,level:req.body.level,id:null};
- if(req.body.trainingProfileId!==null){
+ if(explicit&&req.body.trainingProfileId!==null){
   const profile=await readTrainingProfile(db,uuid(req.body.trainingProfileId));check(!profile.archived||current?.training_profile_id===profile.id,uiText('برای انتخاب این پروفایل برای کاربر جدید، اول آن را از بایگانی برگردانید.'),409,'PROFILE_ARCHIVED');
   selection={mode:'fixed',level:profileEntry(profile.settings,key.gameId,key.variant).level,id:profile.id};
  }
- check(['fixed','adaptive'].includes(selection.mode)&&Object.hasOwn(LEVELS,selection.level),uiText('سطح و روش معتبر انتخاب کنید.'));
+ check(['fixed','adaptive','progressive'].includes(selection.mode)&&typeof selection.level==='string'&&Object.hasOwn(LEVELS,selection.level),uiText('سطح و روش معتبر انتخاب کنید.'));
+ if(!explicit)return selection;
  let cleared=0;
  if(!selection.id)cleared=(await db.query('UPDATE child_game_timing_overrides SET timing=NULL,revision=revision+1,updated_by=$5,updated_at=now() WHERE child_id=$1 AND game_id=$2 AND variant=$3 AND protocol=$4 AND timing IS NOT NULL',[req.params.id,key.gameId,key.variant,key.protocolVersion,req.user.id])).rowCount;
  if(current?.training_profile_id!==selection.id&&(current?.training_profile_id||selection.id)||cleared){
